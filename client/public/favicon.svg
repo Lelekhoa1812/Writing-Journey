@@ -7,6 +7,6 @@
       .mark-accent { fill: #f2b84b; }
     }
   </style>
-  <path class="mark-ink" d="M16 6H48V34L32 58L16 34Z"/>
-  <circle class="mark-accent" cx="32" cy="17" r="5"/>
+  <path class="mark-ink" d="M32 57C28 42 24 30 12 20L12 13C12 10 14 8 17 8L47 8C50 8 52 10 52 13L52 20C40 30 36 42 32 57Z"/>
+  <circle class="mark-accent" cx="32" cy="17" r="4.2"/>
 </svg>
