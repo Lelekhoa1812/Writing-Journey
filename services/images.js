@@ -295,8 +295,10 @@ async function searchDuckDuckGo(query, { http = defaultHttp } = {}) {
 // Pexels: https://www.pexels.com/api/documentation/ (Pexels licence, free commercial use, no attribution
 // required; the API guidelines ask for a prominent link to Pexels, which the attribution line gives).
 // Pixabay: https://pixabay.com/api/docs/ (Pixabay Content License, free commercial use, attribution not
-// required). Pixabay's terms ask for images to be downloaded to your own server, not hotlinked, and this
-// service streams the picture from upstream at /image/:id. Do not enable PIXABAY_API_KEY until that is resolved.
+// required). Pixabay's API docs say requests must be cached for 24 hours, that permanent hotlinking is not
+// allowed, and that images should be downloaded to your own server first. So a Pixabay picture is stored as
+// bytes in our own store (services/store.js saveImage) and served from there, search results are cached for
+// 24 hours, and a Pixabay record is never re-fetched from its upstream URL.
 
 const PEXELS_LICENCE_URL = 'https://www.pexels.com/license/';
 const PIXABAY_LICENCE_URL = 'https://pixabay.com/service/license-summary/';
@@ -356,8 +358,13 @@ async function searchPexels(query, { http = defaultHttp, env = process.env } = {
 
 // Round-robin over the Pixabay keys. A key that answers 429, or whose window is spent, is cooled and the
 // next key is tried, up to three keys per search. Keys are redacted from any error text.
+const PIXABAY_CACHE_S = 60 * 60 * 24;
+
 async function searchPixabay(query, { http = defaultHttp, env = process.env, pool = sharedPixabayPool(env) } = {}) {
   if (!pool) return [];
+  const cacheKey = `pixabay:${crypto.createHash('sha1').update(query.slice(0, 100).toLowerCase()).digest('hex')}`;
+  const cached = await store.cachedSearch(cacheKey).catch(() => null);
+  if (Array.isArray(cached)) return cached;
   const order = pool.order();
   if (!order.length) throw Object.assign(new Error('keys_cooling'), { code: 'keys_cooling' });
   for (const index of order.slice(0, 3)) {
@@ -372,7 +379,9 @@ async function searchPixabay(query, { http = defaultHttp, env = process.env, poo
     pool.observe(index, res);
     if (res.status === 429) continue;
     if (res.status !== 200) throw Object.assign(new Error(`http_${res.status}`), { code: `http_${res.status}`, status: res.status });
-    return parsePixabay(JSON.parse(res.text));
+    const parsed = parsePixabay(JSON.parse(res.text));
+    await store.cacheSearch(cacheKey, parsed, PIXABAY_CACHE_S).catch(() => {});
+    return parsed;
   }
   throw Object.assign(new Error('http_429'), { code: 'http_429', status: 429 });
 }
@@ -754,7 +763,13 @@ async function checkCandidate(candidate, ctx) {
       return { reason: `${candidate.provider}: size or format rejected`, code: 'size:format' };
     }
   }
+  const mustStore = /pixabay/i.test(String(candidate.provider || ''));
+  if (mustStore && full.buffer.length > 650000) {
+    event('fetch', false, 'too large to store', 'size:store');
+    return { reason: `${candidate.provider}: picture too large to store`, code: 'size:store' };
+  }
   return {
+    blob: mustStore ? { contentType: full.contentType, buffer: full.buffer } : undefined,
     record: {
       id: store.newId(),
       upstream: full.finalUrl,
@@ -785,6 +800,8 @@ async function cachedCandidate(query) {
   const id = await store.imageQueryId(queryKey(query));
   const record = id ? await store.loadImage(id) : null;
   if (!record) return null;
+  // A Pixabay URL is only valid for 24 hours and must not be hotlinked, so its record is not reused here.
+  if (/pixabay/i.test(String(record.provider || ''))) return null;
   return {
     url: record.upstream,
     creator: record.creator,
@@ -860,8 +877,7 @@ async function findPictureImage(options = {}) {
     tried.add(String(cached.url));
     validated += 1;
     const outcome = eligible(cached) ? await checkCandidate(cached, { ...ctxBase, query }) : { reason: 'cached picture no longer eligible' };
-    if (outcome.record) {
-      await store.saveImage(outcome.record);
+    if (outcome.record && (await store.saveImage(outcome.record, outcome.blob))) {
       await store.rememberImageQuery(queryKey(query), outcome.record.id);
       return { image: publicImage(outcome.record), reason: '' };
     }
@@ -901,9 +917,12 @@ async function findPictureImage(options = {}) {
     const hitIndex = outcomes.findIndex((outcome) => outcome.record);
     if (hitIndex >= 0) {
       const hit = outcomes[hitIndex];
-      await store.saveImage(hit.record);
-      await store.rememberImageQuery(queryKey(batch[hitIndex].query), hit.record.id);
-      return { image: publicImage(hit.record), reason: '' };
+      if (await store.saveImage(hit.record, hit.blob)) {
+        await store.rememberImageQuery(queryKey(batch[hitIndex].query), hit.record.id);
+        return { image: publicImage(hit.record), reason: '' };
+      }
+      reasons.push(`${hit.record.provider}: could not store the picture`);
+      continue;
     }
     outcomes.forEach((outcome) => reasons.push(outcome.reason));
   }

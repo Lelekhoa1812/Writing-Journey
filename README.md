@@ -101,7 +101,7 @@ Copy `.env.example` to `.env` for local work. `.env` is git-ignored. Never commi
 | `PEXELS_API_KEY` | Optional. Adds Pexels as a picture source (Pexels licence, free commercial use, no attribution required; the attribution line links to Pexels). Off when unset. |
 | `PIXABAY_API_KEY_1` to `PIXABAY_API_KEY_9` | Optional. Pixabay keys (Pixabay Content License). Requests rotate round-robin across the keys present, and a key that answers 429 or reports an empty rate-limit window is left alone until its reset (default 100 requests per 60 seconds per key). |
 | `PIXABAY_API_KEYS` | Optional. Comma-separated list of Pixabay keys, combined with the numbered slots above. |
-| `PIXABAY_API_KEY` | Optional. A single Pixabay key. Off when no Pixabay key variable is set. Pixabay's terms ask that images be downloaded to your own server rather than hotlinked; this service streams pictures from the source, so leave Pixabay off until that is resolved. |
+| `PIXABAY_API_KEY` | Optional. A single Pixabay key. Off when no Pixabay key variable is set. Following Pixabay's API terms, searches are cached for 24 hours and a chosen picture is downloaded and kept in our own store (Redis, up to 650 KB), then served from `/image/:id`; it is never hotlinked. |
 | `WJ_PIXABAY_FIRST` | Pixabay ranks ahead of Openverse and Wikimedia Commons when a Pixabay key is set (default). Set to `0` to restore the older order. |
 | `PORT` | HTTP port. Default 3000. |
 | `NODE_ENV` | `production` marks the learner cookie `Secure`. Vercel sets `VERCEL`, which does the same. |

@@ -502,6 +502,8 @@ async function generateQuestion(payload, options = {}) {
       http: options.imageHttp,
       providers: options.imageProviders,
       budgetMs: Number(process.env.WJ_IMAGE_BUDGET_MS || 30000),
+      maxValidate: Number(process.env.WJ_IMAGE_MAX_VALIDATE || 12),
+      parallel: Number(process.env.WJ_IMAGE_PARALLEL || 4),
       onEvent: options.onImageEvent,
     });
     if (found.image) {

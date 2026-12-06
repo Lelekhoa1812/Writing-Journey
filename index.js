@@ -205,7 +205,10 @@ app.get('/image/:id', identify, limited('image'), async (req, res) => {
   try {
     const record = await store.loadImage(req.params.id);
     if (!record) return res.status(404).json({ error: 'Picture not found.' });
-    const picture = await fetchImage(record.upstream);
+    // Stored bytes come first (Pixabay pictures are kept on our side, never streamed from their URL).
+    const stored = await store.loadImageBlob(req.params.id);
+    if (!stored && /pixabay/i.test(String(record.provider || ''))) return res.status(404).json({ error: 'Picture not found.' });
+    const picture = stored || await fetchImage(record.upstream);
     res.set({
       'Content-Type': picture.contentType,
       'Content-Length': String(picture.buffer.length),

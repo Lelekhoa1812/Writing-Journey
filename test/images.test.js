@@ -761,18 +761,18 @@ test('Pixabay search rotates past a 429 key, and the error text never carries a 
       return { status: 200, headers: { 'x-ratelimit-remaining': '99' }, text: JSON.stringify({ hits: [] }) };
     },
   };
-  assert.deepEqual(await images.searchPixabay('bakery', { http, pool }), []);
+  assert.deepEqual(await images.searchPixabay('bakery rotate', { http, pool }), []);
   assert.deepEqual(used, ['key-one', 'key-two']);
   assert.equal(pool.counts[0].rateLimited, 1);
 
   const leaky = { getResponse: async () => { throw new Error('connect failed for key-two'); } };
-  await assert.rejects(images.searchPixabay('bakery', { http: leaky, pool: new PixabayPool(['key-two'], { now: () => 0 }) }), (error) => {
+  await assert.rejects(images.searchPixabay('bakery leaky', { http: leaky, pool: new PixabayPool(['key-two'], { now: () => 0 }) }), (error) => {
     assert.equal(error.message.includes('key-two'), false);
     return true;
   });
 
   const allBusy = { getResponse: async () => ({ status: 429, headers: {}, text: '' }) };
-  await assert.rejects(images.searchPixabay('bakery', { http: allBusy, pool: new PixabayPool(['x1', 'x2'], { now: () => 0 }) }), (error) => error.code === 'http_429');
+  await assert.rejects(images.searchPixabay('bakery busy', { http: allBusy, pool: new PixabayPool(['x1', 'x2'], { now: () => 0 }) }), (error) => error.code === 'http_429');
 });
 
 test('Pixabay keys are never in pipeline events, and a pool with every key cooling reports keys_cooling', async () => {
@@ -799,4 +799,39 @@ test('GET /image/:id is rate limited per learner', async () => {
   for (let i = 0; i < 241; i += 1) last = await fetch(`${base}/image/${'d'.repeat(24)}`, { headers: { cookie } });
   assert.equal(last.status, 429);
   assert.ok(last.headers.get('retry-after'));
+});
+
+// ── Pixabay terms: bytes stored on our side, no hotlinking, 24 hour search cache ─────
+
+test('a Pixabay record keeps its bytes in our own store, and an oversized picture is refused', async () => {
+  const record = { id: 'b'.repeat(24), provider: 'Pixabay', upstream: 'https://cdn.pixabay.com/photo/large.jpg' };
+  const buffer = Buffer.from('fake image bytes');
+  assert.equal(await store.saveImage(record, { contentType: 'image/jpeg', buffer }), true);
+  const back = await store.loadImageBlob(record.id);
+  assert.equal(back.contentType, 'image/jpeg');
+  assert.deepEqual(back.buffer, buffer);
+  assert.equal(await store.saveImage({ id: 'c'.repeat(24), provider: 'Pixabay' }, { contentType: 'image/jpeg', buffer: Buffer.alloc(650001) }), false);
+  assert.equal(await store.loadImageBlob('c'.repeat(24)), null);
+});
+
+test('Pixabay searches are cached, so a repeat query makes no second request', async () => {
+  let calls = 0;
+  const body = JSON.stringify({ hits: [{ imageWidth: 3000, imageHeight: 2000, tags: 'tea', user: 'u', pageURL: 'https://pixabay.com/photos/tea-1/', largeImageURL: 'https://cdn.pixabay.com/photo/l.jpg', webformatURL: 'https://cdn.pixabay.com/photo/w.jpg' }] });
+  const http = { getResponse: async () => { calls += 1; return { status: 200, headers: {}, text: body }; } };
+  const pool = new PixabayPool(['cache-key']);
+  const first = await images.searchPixabay('cached tea shop', { http, pool });
+  const second = await images.searchPixabay('Cached Tea Shop', { http, pool });
+  assert.equal(calls, 1);
+  assert.deepEqual(second, first);
+});
+
+test('GET /image/:id serves stored Pixabay bytes and never hotlinks a Pixabay record that has none', async () => {
+  const withBytes = { id: 'd'.repeat(24), provider: 'Pixabay', upstream: 'https://cdn.pixabay.com/photo/a.jpg' };
+  await store.saveImage(withBytes, { contentType: 'image/png', buffer: pngFixture(1200, 800) });
+  const ok = await fetch(`${base}/image/${withBytes.id}`);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('content-type'), 'image/png');
+  const without = { id: 'e'.repeat(24), provider: 'Pixabay', upstream: 'https://cdn.pixabay.com/photo/b.jpg' };
+  await store.saveImage(without);
+  assert.equal((await fetch(`${base}/image/${without.id}`)).status, 404);
 });

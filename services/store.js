@@ -17,6 +17,8 @@ const memory = {
   memories: [],
   questions: new Map(),
   images: new Map(),
+  imageBlobs: new Map(),
+  searchCache: new Map(),
   imageQueries: new Map(),
 };
 
@@ -455,11 +457,56 @@ function trimMap(map) {
   while (map.size > IMAGE_CACHE_LIMIT) map.delete(map.keys().next().value);
 }
 
-async function saveImage(record) {
+// Pixabay asks for pictures to be downloaded to our own server rather than hotlinked, so a Pixabay record
+// keeps its bytes here (Redis, with an in-process copy). Redis values stay under the REST size limit.
+const IMAGE_BLOB_MAX_BYTES = 650000;
+const BLOB_CACHE_LIMIT = 60;
+
+async function saveImage(record, blob) {
   const client = redis();
   if (client) await safely('saveImage', () => client.set(`wj:img:${record.id}`, JSON.stringify(record), { ex: IMAGE_TTL_S }), null);
   memory.images.set(record.id, { record, exp: Date.now() + IMAGE_TTL_S * 1000 });
   trimMap(memory.images);
+  if (!blob) return true;
+  if (!blob.buffer || blob.buffer.length > IMAGE_BLOB_MAX_BYTES) return false;
+  const stored = { type: blob.contentType, b64: blob.buffer.toString('base64') };
+  if (client) await safely('saveImageBlob', () => client.set(`wj:imgb:${record.id}`, JSON.stringify(stored), { ex: IMAGE_TTL_S }), null);
+  memory.imageBlobs.set(record.id, { stored, exp: Date.now() + IMAGE_TTL_S * 1000 });
+  while (memory.imageBlobs.size > BLOB_CACHE_LIMIT) memory.imageBlobs.delete(memory.imageBlobs.keys().next().value);
+  return true;
+}
+
+async function loadImageBlob(id) {
+  let stored = null;
+  const client = redis();
+  if (client) {
+    const value = await safely('loadImageBlob', () => client.get(`wj:imgb:${id}`), null);
+    if (value) stored = typeof value === 'string' ? await safely('parseBlob', async () => JSON.parse(value), null) : value;
+  }
+  if (!stored) {
+    const hit = memory.imageBlobs.get(id);
+    if (hit && hit.exp > Date.now()) stored = hit.stored;
+  }
+  if (!stored || !stored.b64) return null;
+  return { contentType: stored.type, buffer: Buffer.from(stored.b64, 'base64') };
+}
+
+// Search results that a provider's terms require us to cache (Pixabay: 24 hours). Redis first, then memory.
+async function cacheSearch(key, value, ttlSeconds) {
+  const client = redis();
+  if (client) await safely('cacheSearch', () => client.set(`wj:sc:${key}`, JSON.stringify(value), { ex: ttlSeconds }), null);
+  memory.searchCache.set(key, { value, exp: Date.now() + ttlSeconds * 1000 });
+  trimMap(memory.searchCache);
+}
+
+async function cachedSearch(key) {
+  const client = redis();
+  if (client) {
+    const value = await safely('cachedSearch', () => client.get(`wj:sc:${key}`), null);
+    if (value) return typeof value === 'string' ? safely('parseSearch', async () => JSON.parse(value), null) : value;
+  }
+  const hit = memory.searchCache.get(key);
+  return hit && hit.exp > Date.now() ? hit.value : null;
 }
 
 async function loadImage(id) {
@@ -504,6 +551,9 @@ module.exports = {
   forgetLearner,
   imageQueryId,
   loadImage,
+  loadImageBlob,
+  cacheSearch,
+  cachedSearch,
   pushThemes,
   recentThemes,
   health,
