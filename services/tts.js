@@ -4,7 +4,7 @@
 
 const FISH_URL = 'https://api.fish.audio/v1/tts';
 const DEFAULT_MODEL = 's3-pro-free';
-const MAX_CHARS = 1500;
+const MAX_CHARS = 3000;
 const CHUNK_CHARS = 420;
 const TIMEOUT_MS = 30000;
 const COOL_MS = { 429: 20000, 402: 6 * 3600000, 401: 3600000, 403: 3600000 };

@@ -78,3 +78,26 @@ test('questions round-trip by id', async () => {
 test('newId is 24 hex characters', () => {
   assert.match(store.newId(), /^[a-f0-9]{24}$/);
 });
+
+test('the rate limiter keeps counting in process when Redis errors', async () => {
+  store.resetStore();
+  const broken = { incr: async () => { throw new Error('down'); }, expire: async () => {} };
+  const original = store.__setRedisForTest;
+  assert.equal(typeof original, 'function');
+  store.__setRedisForTest(broken);
+  const first = await store.hit('t:l:x', 2, 60);
+  const second = await store.hit('t:l:x', 2, 60);
+  const third = await store.hit('t:l:x', 2, 60);
+  assert.deepEqual([first.allowed, second.allowed, third.allowed], [true, true, false]);
+  store.__setRedisForTest(undefined);
+});
+
+test('a question stays loadable from Redis when Postgres is unavailable', async () => {
+  store.resetStore();
+  const kv = new Map();
+  store.__setRedisForTest({ set: async (key, value) => { kv.set(key, value); }, get: async (key) => kv.get(key) || null });
+  await store.saveQuestion('qid123', 'TOEFL', 'ibt:1', { stimulus: { items: [{ answer: ['a'] }] } });
+  const loaded = await store.loadQuestion('qid123');
+  assert.equal(loaded.stimulus.items.length, 1);
+  store.__setRedisForTest(undefined);
+});

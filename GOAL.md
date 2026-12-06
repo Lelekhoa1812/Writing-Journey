@@ -23,7 +23,8 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [x] Baseline all 8 tasks (ladder, padding, off-topic, retest). Result: 0 violations, spearman 0.98, padding and off-topic punished, retest SD 0.
 - [x] Quote-first examiner prompt with the full IELTS ladder (tried as v2). REJECTED: 1 monotone violation, padding no longer penalised, retest SD 0.01. The existing shape stays.
 - [x] Show the full IELTS band ladder. Rejected with v2 above.
-- [ ] Multi-sample median for borderline cases, only if retest SD says it is needed.
+- [x] Multi-sample median (3 samples, temp 0.5) tried on ELLIPSE: Spearman 0.77 to 0.795, within run-to-run noise at 3x the calls. Not adopted (`WJ_SAMPLES` stays opt-in).
+- [x] Absolute calibration against ELLIPSE (CC BY 4.0, `node eval/ellipse.js`). Baseline: Spearman 0.74 to 0.77, QWK 0.33 to 0.40, grader about 1.1 lower than humans, top end compressed (human 4 and 5 both score about 2 to 2.6). Rubric differs from ELLIPSE's, so ranking is the transferable signal.
 - [ ] Calibration anchors per band (few-shot) if the ladder shows compression.
 - [x] Evidence fidelity: raw verbatim rate 0.37, now 0.99 after one prompt line. The validator also snaps near misses to the real sentence and drops invented quotes.
 - [ ] Reduce evaluation latency (about 90 s). Run examiner first, stream the score, then fill coaching sections.
@@ -44,10 +45,10 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [ ] Optional pgvector recall on Neon with a 1024-dim NIM embedding. Verify the model is current first.
 
 ### Product defects carried over
-- [ ] Generating and marking flags are shared across tasks.
-- [ ] Read-aloud stops at 1500 characters.
-- [ ] Rate limiter fails open when Redis errors. In-memory store grows without limit with no Redis.
-- [ ] With Postgres down, a TOEFL Build evaluation says its set expired.
+- [x] Generating, marking and error state are keyed per task.
+- [x] Read-aloud limit raised to 3000 characters (chunked, 60 s budget).
+- [x] Rate limiter counts in process when Redis errors; stale windows pruned; in-memory attempts, memories and questions capped.
+- [x] Questions are also cached in Redis, so a Build set stays markable while Postgres is down.
 - [ ] README screenshots replaced for the new UI.
 
 ## Evidence base
@@ -55,6 +56,8 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 Notes live in `research_notes/LLM grading and tutoring quality/`. Items marked [UNVERIFIED] there must be confirmed against a primary source before they drive a decision.
 
 ## Log
+
+- ELLIPSE downloaded (train split, 9.9 MB, CC BY 4.0 per the repository README) into `eval/data/` (git-ignored). Two identical baseline runs differed by 0.03 Spearman, so differences under about 0.05 are noise at n=58.
 
 - Questions: TOEIC Q8 always fell back because the validator demanded a trailing question mark; real prompts end in a directive. Fixed. TOEFL Build rejected the whole set for one bad tile; now keeps valid items and fills gaps from stock. TOEFL discussion cuts a professor post at its question. TOEIC email gets the standard ETS directions when the model omits them. At moderate load fallback is 0 of 30.
 - Burst load: six parallel generations exhausted the key pool and the last tasks fell back to stock items. Graceful, but a queue or a retry after cooldown would serve better.

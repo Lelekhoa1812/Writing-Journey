@@ -38,10 +38,10 @@ export default function App() {
   const [targets, setTargets] = useState({});
   const [theme, setTheme] = useState(readTheme);
   const [drafts, setDrafts] = useState({});
-  const [generating, setGenerating] = useState(false);
-  const [marking, setMarking] = useState(false);
+  // Busy and error state belong to the task they started on, so switching tasks never shows another task's progress.
+  const [busy, setBusy] = useState({});
+  const [errors, setErrors] = useState({});
   const [stage, setStage] = useState(0);
-  const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
   const [timer, setTimer] = useState({ left: 0, on: false, base: 0, endAt: 0 });
   const sheetRef = useRef(null);
@@ -69,6 +69,11 @@ export default function App() {
   const target = exam ? (targets[activeMode] || exam.defaultTarget) : '';
   const key = draftKey(activeMode, trackId, partId);
   const draft = drafts[key] || {};
+  const generating = busy[key] === 'generating';
+  const marking = busy[key] === 'marking';
+  const error = errors[key] || '';
+  const setBusyFor = (taskKey, value) => setBusy((current) => ({ ...current, [taskKey]: value }));
+  const setError = (value, taskKey = key) => setErrors((current) => ({ ...current, [taskKey]: value }));
   const patch = useCallback((changes) => setDrafts((current) => ({ ...current, [key]: { ...current[key], ...changes } })), [key]);
 
   // A saved draft comes back after a reload. Generated items and reports stay in memory only.
@@ -128,7 +133,7 @@ export default function App() {
   const canMark = isBuild ? Boolean(generated?.id) && allPlaced(tileRows) : words > 0 && questionText.trim().length > 0;
 
   async function onGenerate() {
-    setGenerating(true);
+    setBusyFor(key, 'generating');
     setError('');
     try {
       const item = await generateQuestion({ mode: activeMode, track: trackId, part: partId });
@@ -136,7 +141,7 @@ export default function App() {
     } catch (err) {
       setError(err.message);
     } finally {
-      setGenerating(false);
+      setBusyFor(key, null);
     }
   }
 
@@ -149,7 +154,7 @@ export default function App() {
   }
 
   async function onMark() {
-    setMarking(true);
+    setBusyFor(key, 'marking');
     setError('');
     patch({ report: undefined });
     window.requestAnimationFrame(() => sheetWrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -161,7 +166,7 @@ export default function App() {
     } catch (err) {
       setError(err.status === 410 ? 'This practice set expired. Generate a new set.' : err.message);
     } finally {
-      setMarking(false);
+      setBusyFor(key, null);
     }
   }
 

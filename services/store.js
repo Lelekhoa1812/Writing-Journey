@@ -53,6 +53,11 @@ function pool(env = process.env) {
   return pgPool;
 }
 
+// Test seam: lets a test supply a fake Redis client.
+function __setRedisForTest(client) {
+  redisClient = client;
+}
+
 function resetStore() {
   redisClient = undefined;
   pgPool = undefined;
@@ -205,15 +210,28 @@ async function hit(bucket, limit, windowS) {
   const slot = Math.floor(Date.now() / (windowS * 1000));
   const key = `wj:rl:${bucket}:${slot}`;
   if (client) {
-    return safely('hit', async () => {
+    // A Redis error must not switch the limiter off. This instance counts instead.
+    const redisHit = await safely('hit', async () => {
       const count = await client.incr(key);
       if (count === 1) await client.expire(key, windowS + 5);
       return { allowed: count <= limit, count, limit };
-    }, { allowed: true, count: 0, limit });
+    }, null);
+    if (redisHit) return redisHit;
   }
+  pruneRateKeys(slot);
   const count = (memory.kv.get(key) || 0) + 1;
   memory.kv.set(key, count);
   return { allowed: count <= limit, count, limit };
+}
+
+// Old windows are never read again. Drop them once the map grows.
+function pruneRateKeys(slot) {
+  if (memory.kv.size < 2000) return;
+  for (const name of memory.kv.keys()) {
+    if (!name.startsWith('wj:rl:')) continue;
+    const at = Number(name.slice(name.lastIndexOf(':') + 1));
+    if (Number.isFinite(at) && at < slot) memory.kv.delete(name);
+  }
 }
 
 // ── Learner memory (Postgres) ───────────────────────────────────────────────
@@ -242,6 +260,7 @@ async function recordAttempt(learnerId, attempt) {
   };
   if (!pool()) {
     memory.attempts.push({ learnerId, ...row, at: Date.now() });
+    if (memory.attempts.length > 1000) memory.attempts.shift();
     return;
   }
   await safely('recordAttempt', async () => {
@@ -277,6 +296,7 @@ async function remember(learnerId, kind, body) {
   if (!pool()) {
     const exists = memory.memories.some((item) => item.learnerId === learnerId && item.body === text);
     if (!exists) memory.memories.push({ learnerId, kind, body: text, at: Date.now() });
+    if (memory.memories.length > 1000) memory.memories.shift();
     return true;
   }
   return safely('remember', async () => {
@@ -379,8 +399,12 @@ async function pushThemes(listKey, themes) {
 // ── Generated question cache ────────────────────────────────────────────────
 
 async function saveQuestion(id, exam, task, payload) {
+  // A copy in Redis keeps a Build a Sentence set markable while Postgres is down.
+  const client = redis();
+  if (client) await safely('cacheQuestion', () => client.set(`wj:q:${id}`, JSON.stringify(payload), { ex: SESSION_TTL_S }));
   if (!pool()) {
     memory.questions.set(id, { exam, task, payload });
+    if (memory.questions.size > 300) memory.questions.delete(memory.questions.keys().next().value);
     return;
   }
   await safely('saveQuestion', async () => {
@@ -394,6 +418,15 @@ async function saveQuestion(id, exam, task, payload) {
 }
 
 async function loadQuestion(id) {
+  const client = redis();
+  if (client) {
+    const cached = await safely('readQuestion', async () => {
+      const raw = await client.get(`wj:q:${id}`);
+      if (!raw) return null;
+      return typeof raw === 'string' ? JSON.parse(raw) : raw;
+    }, null);
+    if (cached) return cached;
+  }
   if (!pool()) return memory.questions.get(id)?.payload || null;
   return safely('loadQuestion', async () => {
     await ensureSchema();
@@ -410,6 +443,7 @@ function health() {
 }
 
 module.exports = {
+  __setRedisForTest,
   MEMORY_LIMIT,
   SESSION_TTL_S,
   WINDOW_TURNS,

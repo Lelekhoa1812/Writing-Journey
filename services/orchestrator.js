@@ -501,6 +501,21 @@ async function assistChat(payload, options = {}) {
   return runChatTurn(payload, { ...options, getConfig });
 }
 
+// Per-criterion median of several examiner runs. Reasons and evidence come from the run nearest the median.
+function medianExaminer(runs) {
+  const good = runs.filter((run) => run.trace.ok);
+  if (!good.length) return runs[0];
+  const keys = Object.keys(good[0].data.criteria);
+  const median = (values) => { const sorted = [...values].sort((a, b) => a - b); const mid = Math.floor(sorted.length / 2); return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2; };
+  const criteria = {};
+  keys.forEach((key) => {
+    const target = median(good.map((run) => run.data.criteria[key].score));
+    const nearest = [...good].sort((a, b) => Math.abs(a.data.criteria[key].score - target) - Math.abs(b.data.criteria[key].score - target))[0];
+    criteria[key] = { ...nearest.data.criteria[key], score: target };
+  });
+  return { data: { criteria }, trace: good[0].trace };
+}
+
 // Scores only: analysis then examiner, with no coaching agents. The benchmark uses it, so a
 // grader change can be measured without paying for the whole report.
 async function scoreEssay(payload, options = {}) {
@@ -513,14 +528,16 @@ async function scoreEssay(payload, options = {}) {
   const analysisResult = await runAgent(prompts.inputAnalyzer(preContext), config.slm, normalizeAnalysis, () => fallbackAnalysis(input), [], { maxTokens: 2048, temperature: 0.2 });
   const analysis = { ...analysisResult.data, wordCount: measured.wordCount, visualFacts: analysisResult.data.visualFacts || [] };
   const traitFacts = { ...measured, part: input.part, track: input.track, answer: input.answer };
-  const examinerResult = await runAgent(
+  const samples = Math.max(1, Number(options.samples || process.env.WJ_SAMPLES || 1));
+  const runs = await Promise.all(Array.from({ length: samples }, () => runAgent(
     prompts.examiner({ ...preContext, analysis }),
     config.model,
     (value) => normalizeExaminer(value, input.mode, traitFacts),
     () => fallbackExaminer(input),
     [],
-    { maxTokens: 4096, temperature: 0 },
-  );
+    { maxTokens: 4096, temperature: samples > 1 ? 0.5 : 0 },
+  )));
+  const examinerResult = samples > 1 ? medianExaminer(runs) : runs[0];
   const flat = flattenCriteria(examinerResult.data, input.mode, input.part, input.track);
   const { score, scale } = calculateTaskScore(input.mode, input.part, input.track, flat);
   return { score, scale, flat, criteria: examinerResult.data.criteria, evidence: Object.values(examinerResult.data.criteria).flatMap((item) => item.evidence || []),

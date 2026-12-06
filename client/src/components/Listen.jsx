@@ -26,7 +26,7 @@ export default function Listen({ text, label = 'Listen', small = true }) {
     setNote('');
     setState('loading');
     try {
-      const key = text.slice(0, 1500);
+      const key = text.slice(0, 3000);
       let url = cache.get(key);
       if (!url) {
         url = URL.createObjectURL(await speak(key));
