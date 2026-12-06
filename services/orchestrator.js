@@ -14,6 +14,7 @@ const { runJsonAgent } = require('./azureClient');
 const { getNimPool } = require('./nimClient');
 const store = require('./store');
 const questions = require('./questions');
+const images = require('./images');
 const topics = require('./topics');
 const { runChatTurn } = require('./agent');
 
@@ -409,10 +410,13 @@ async function evaluateWriting(payload, options = {}) {
 const PUBLIC_ITEM_FIELDS = ['context', 'prefix', 'suffix', 'blanks', 'tiles'];
 
 function publicStimulus(stimulus) {
-  if (!stimulus?.items) return stimulus;
+  if (!stimulus) return stimulus;
+  // Search queries are server-side only. The image record exposes its id and attribution, never an upstream URL.
+  const { imageQueries, ...rest } = stimulus;
+  if (!rest.items) return rest;
   return {
-    ...stimulus,
-    items: stimulus.items.map((item) => Object.fromEntries(PUBLIC_ITEM_FIELDS.map((field) => [field, item[field]]))),
+    ...rest,
+    items: rest.items.map((item) => Object.fromEntries(PUBLIC_ITEM_FIELDS.map((field) => [field, item[field]]))),
   };
 }
 
@@ -483,8 +487,34 @@ async function generateQuestion(payload, options = {}) {
     usedFallback = true;
   }
 
+  // A picture item gets a real photo. When none passes, the text description stays and verified says why.
+  let imageStatus;
+  const imagesOn = options.skipImage !== true && process.env.WJ_IMAGES !== '0';
+  if (images.needsImage(input.mode, task) && imagesOn) {
+    const found = await images.findPictureImage({
+      queries: composed.stimulus.imageQueries || [],
+      scene: composed.stimulus.scene || '',
+      keywords: composed.stimulus.keywords || [],
+      client,
+      model: config.model,
+      callModel: options.callModel,
+      transport: options.imageTransport,
+      http: options.imageHttp,
+      providers: options.imageProviders,
+      onEvent: options.onImageEvent,
+    });
+    if (found.image) {
+      composed.stimulus.image = found.image;
+      imageStatus = { found: true, reason: '' };
+    } else {
+      imageStatus = { found: false, reason: found.reason };
+      console.warn(`[images] no picture for TOEIC picture item: ${found.reason}`);
+    }
+  }
+
   if (chosen && !usedFallback) await store.pushThemes(chosen.listKey, [chosen.theme, chosen.chartType]);
-  const full = questions.buildPayload(input, composed, { verified: { ok: !usedFallback && !verdict.unchecked, fallback: usedFallback, unchecked: Boolean(verdict.unchecked), issues: verdict.issues } });
+  const verifiedState = { ok: !usedFallback && !verdict.unchecked, fallback: usedFallback, unchecked: Boolean(verdict.unchecked), issues: verdict.issues };
+  const full = questions.buildPayload(input, composed, { verified: imageStatus ? { ...verifiedState, image: imageStatus } : verifiedState });
   await store.saveQuestion(full.id, input.mode, `${input.track}:${input.part}`, full);
   const { stimulus, ...rest } = full;
   return {

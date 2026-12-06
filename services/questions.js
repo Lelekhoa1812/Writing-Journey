@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { getExamConfig, getTaskConfig, getTrack, normalizeMode } = require('./examConfig');
 const { getWordCount } = require('./score');
 const { SPEC_SHAPE, buildDiagram, validateSpec } = require('./diagram');
+const { cleanQueries } = require('./images');
 
 class QuestionError extends Error {
   constructor(message) {
@@ -105,8 +106,8 @@ function buildQuestionPrompt(input) {
     shape = { subject: 'class subject, e.g. social studies', professor: { name: 'Dr. Name', text: 'Professor post of 60 to 110 words introducing a topic and ending with a question that asks for a position.' }, posts: [{ name: 'Student', text: 'Student post 30 to 60 words taking one position with a reason.' }, { name: 'Student', text: 'Student post 30 to 60 words taking a different position with a reason.' }] };
     rules = 'Two student posts must take different positions. The professor question must allow a position. Neutral, academic topics.';
   } else if (mode === 'TOEIC' && task.kind === 'picture') {
-    shape = { scene: 'A 25 to 50 word description of a clear everyday photograph: who is where, what they are doing, objects visible.', keywords: ['word or phrase 1', 'word or phrase 2'] };
-    rules = 'Business, travel, street, home or school scenes. Two key words or phrases of different types (for example a noun phrase and a conjunction or verb, like "airport terminal / so"). Both must be usable in a sentence about the scene.';
+    shape = { scene: 'A 25 to 50 word description of a clear everyday photograph: who is where, what they are doing, objects visible.', keywords: ['word or phrase 1', 'word or phrase 2'], imageQueries: ['photo caption style search query 1', 'photo caption style search query 2'] };
+    rules = 'Business, travel, street, home or school scenes. Two key words or phrases of different types (for example a noun phrase and a conjunction or verb, like "airport terminal / so"). Both must be usable in a sentence about the scene. imageQueries are 2 or 3 short search queries for a real stock-style photo of this exact scene, written like a photo caption: 2 to 4 words, concrete nouns and actions (for example "airport check-in counter"), no style words such as photo, stock, illustration, vector, hd or background.';
   } else if (mode === 'TOEIC' && task.kind === 'email') {
     shape = { email: { from: 'sender', to: 'recipient', subject: 'subject line', body: 'Email body of 45 to 110 words' }, role: 'Respond as if you ... (one sentence giving the writer a role)', requirement: 'make at least TWO requests for information | ask TWO questions and give ONE piece of information | etc.', requiredTasks: 2 };
     rules = 'Workplace or community emails. requiredTasks is 2 or 3 and must match the requirement sentence.';
@@ -252,6 +253,8 @@ function normalizeQuestion(raw, input) {
     out.question = `Directions: Write ONE sentence that is based on the picture. Use the TWO words or phrases given. You can change the forms of the words and you can use them in any order.\n\nPicture (described): ${scene}\n\nWords: ${keywords.join(' / ')}`;
     out.stimulus.scene = scene;
     out.stimulus.keywords = keywords;
+    // Search queries for a real photo. They stay server-side (publicStimulus removes them).
+    out.stimulus.imageQueries = cleanQueries(raw.imageQueries, scene);
   } else if (mode === 'TOEIC' && task.kind === 'email') {
     const email = {
       from: str(raw.email?.from, 3, 60, 'email from'),
@@ -319,7 +322,7 @@ function fallbackRaw(input) {
     return { subject: 'urban planning', professor: { name: 'Dr. Okafor', text: 'Many cities are deciding whether to close central streets to cars and turn them into pedestrian areas. Supporters point to cleaner air and livelier public spaces, while critics worry about access and business. Do you think cities should close their central streets to cars? Why or why not?' }, posts: [{ name: 'Mia', text: 'I think they should. Fewer cars means less pollution, and people spend more time and money in shops when they can walk safely.' }, { name: 'Daniel', text: 'I disagree. Older people and workers who carry goods need cars to reach the centre, and shops can lose customers who cannot park.' }] };
   }
   if (mode === 'TOEIC' && task.kind === 'picture') {
-    return { scene: 'Two people in business clothes stand at a counter in a busy airport terminal. One of them is handing a passport to a staff member while a suitcase rests beside the counter and travellers queue behind them.', keywords: ['passport', 'while'] };
+    return { scene: 'Two people in business clothes stand at a counter in a busy airport terminal. One of them is handing a passport to a staff member while a suitcase rests beside the counter and travellers queue behind them.', keywords: ['passport', 'while'], imageQueries: ['passenger handing passport to agent at airport check-in counter', 'travellers queue with suitcase in airport terminal'] };
   }
   if (mode === 'TOEIC' && task.kind === 'email') {
     return { email: { from: 'Riverside Community Centre', to: 'New members', subject: 'Welcome to the centre', body: 'Welcome to Riverside Community Centre. We offer classes in cooking, languages and fitness, and our staff are happy to help you choose a programme. Our summer timetable will be published next week. If you have questions about joining a class or using our facilities, please contact us at any time.' }, role: 'Respond as if you have just joined the centre', requirement: 'make at least TWO requests for information', requiredTasks: 2 };
