@@ -13,6 +13,7 @@ const { getExamConfig, getTaskConfig, getTraits, getTrack, normalizeMode, scaleF
 const { getWordCount, measureDraft } = require('./score');
 const { rubricCard } = require('./rubric');
 const { getNimPool, runToolLoop } = require('./nimClient');
+const { claimNote, contradictions, knownTraps, correctionNote, sourcesFrom, ungroundedNumbers } = require('./guard');
 
 const MAX_MESSAGE = 2000;
 const COMPACT_AT = 14;
@@ -75,6 +76,19 @@ const SCORE_NOTES = {
   band: 'Four criteria, each a whole band. Task band is their mean rounded to a half band.',
 };
 
+const REPORTING = {
+  IELTS: 'Writing band is 0 to 9 in half steps. Task 2 counts twice as much as Task 1.',
+  PTE: 'Item scores are trait points. Pearson reports a 10 to 90 Writing score from all items with an unpublished algorithm, so one item cannot be converted.',
+  TOEFL: 'Each task is rated 0 to 5. The Writing section is reported on a 1 to 6 band in half steps. The conversion from task ratings to the band is not published.',
+  TOEIC: 'Each task is rated on its own small scale. Writing is reported 0 to 200 with an unpublished conversion, so one task cannot be converted.',
+};
+
+const GATES = {
+  PTE: (task, track) => (track.id === 'academic' && task.kind === 'essay'
+    ? 'Form gate: 200 to 300 words is full Form credit, 120 to 199 or 301 to 380 is partial, under 120 or over 380 words scores 0 for Form, and a draft in all capitals or with no punctuation scores 0 for Form. Form 0 or Content 0 makes the whole item 0.'
+    : 'Form 0 or Content 0 makes the whole item 0.'),
+};
+
 function rulesFor(active) {
   const mode = normalizeMode(active.exam || active.mode);
   const config = getExamConfig(mode);
@@ -92,6 +106,8 @@ function rulesFor(active) {
     minutes: task.timeMinutes || null,
     scoring: task.scoring,
     scoreNote: SCORE_NOTES[task.scoring] || undefined,
+    reporting: REPORTING[mode],
+    gates: GATES[mode]?.(task, track),
     scoreScale: items ? { min: 0, max: OFFICIAL_BUILD_ITEMS, precision: 0 } : scale,
     criteria: items
       ? [`Sentences built correctly: 0 to ${OFFICIAL_BUILD_ITEMS} on the real test. This desk's practice set has ${scale.max}.`]
@@ -326,7 +342,42 @@ async function runChatTurn(payload = {}, options = {}) {
     };
   }
 
-  const reply = String(result.text || '').trim();
+  let reply = String(result.text || '').trim();
+  let grounded = true;
+  const evidence = sourcesFrom(result.transcript || messages);
+  const invented = ungroundedNumbers(reply, evidence);
+  if (invented.length) {
+    // One rewrite with the offending numbers named. If it still invents, the reply is flagged.
+    try {
+      const again = await client.complete({
+        messages: [...(result.transcript || messages), { role: 'assistant', content: reply }, { role: 'user', content: correctionNote(invented) }],
+        tools: null,
+        role: 'slm',
+        timeoutMs: config.timeoutMs,
+        maxTokens: 700,
+      });
+      const fixed = String(again.text || '').trim();
+      if (fixed) reply = fixed;
+    } catch (error) { /* keep the first draft */ }
+    grounded = ungroundedNumbers(reply, evidence).length === 0;
+  }
+  if (grounded) {
+    const traps = knownTraps(reply, active.exam);
+    const wrong = traps.length ? traps : await contradictions({ client, reply, facts: evidence, timeoutMs: Math.min(config.timeoutMs, 30000) });
+    if (wrong.length) {
+      try {
+        const again = await client.complete({
+          messages: [...(result.transcript || messages), { role: 'assistant', content: reply }, { role: 'user', content: claimNote(wrong) }],
+          tools: null,
+          role: 'slm',
+          timeoutMs: config.timeoutMs,
+          maxTokens: 700,
+        });
+        const fixed = String(again.text || '').trim();
+        if (fixed) reply = fixed;
+      } catch (error) { /* keep the first draft */ }
+    }
+  }
   await store.appendTurns(scoped, [
     { role: 'user', content: message },
     { role: 'assistant', content: reply },
@@ -339,6 +390,7 @@ async function runChatTurn(payload = {}, options = {}) {
     keySlot: result.keySlot,
     cachedTokens: result.cachedTokens,
     tools: (result.steps || []).map((step) => ({ tool: step.tool, ok: step.ok })),
+    grounded,
     window: { turns: history.length + 2, compacted: folded.compacted, hasSummary: Boolean(folded.summary) },
   };
 }

@@ -441,7 +441,7 @@ async function runToolLoop({
     if (!calls.length && !finalRound) calls = textToolCalls(last.text);
     if (!calls.length) {
       const text = stripToolMarkup(last.text);
-      if (text) return { ...last, text, toolCalls: [], steps };
+      if (text) return { ...last, text, toolCalls: [], steps, transcript };
       break;
     }
     calls = calls.slice(0, maxCallsPerRound);
@@ -490,7 +490,7 @@ async function runToolLoop({
       maxTokens,
     });
     const text = stripToolMarkup(closing.text);
-    if (text) return { ...closing, text, toolCalls: [], steps };
+    if (text) return { ...closing, text, toolCalls: [], steps, transcript };
   } catch (error) {
     // Fall through to the plain message below.
   }
@@ -501,6 +501,7 @@ async function runToolLoop({
     cachedTokens: last?.cachedTokens ?? null,
     toolCalls: [],
     steps,
+    transcript,
   };
 }
 

@@ -230,3 +230,18 @@ test('countSentences treats a lowercase "no." as a sentence end but keeps Dr. an
   assert.equal(countSentences('I said no. Then I left.'), 2);
   assert.equal(countSentences('Dr. Lee measured 4.5 units. It worked.'), 2);
 });
+
+test('evidence is verified against the draft: verbatim kept, near miss snapped, invention dropped', () => {
+  const { groundEvidence } = require('../services/validators');
+  const answer = 'Free tuition helps poor students. However, taxpayers fund it, and not everyone agrees with that.';
+  const { evidence, stats } = groundEvidence([
+    '"Free tuition helps poor students."',
+    'taxpayers pay for it and not everyone agrees',
+    'The writer lists three detailed statistics from Germany.',
+  ], answer);
+  assert.equal(stats.verbatim, 1);
+  assert.equal(stats.snapped, 1);
+  assert.equal(stats.dropped, 1);
+  assert.equal(evidence.length, 2);
+  assert.ok(evidence.every((quote) => answer.includes(quote)));
+});

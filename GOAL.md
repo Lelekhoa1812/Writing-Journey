@@ -1,0 +1,63 @@
+# Mission: LLM quality of the desk
+
+Make grading, question generation and the tutor measurably better, then keep them there.
+Every change ships only when a benchmark shows it is better, or no worse, than the last baseline.
+
+Loop: Investigate, Design, Implement, Execute, Test, Evaluate, Audit, Repair, Refine, Revalidate.
+
+## How quality is measured
+
+| Slice | Benchmark | Command | Pass bar |
+|---|---|---|---|
+| Grader | Ordinal ladder: 5 degradation levels, padded, off-topic, retest per task | `node eval/run.js` | 0 monotone violations, padding never rewarded, off-topic gap >= 0.2 of scale, retest SD <= 0.05 |
+| Questions | Fit checks, diversity, answer-key hygiene | `node eval/questions.js` (to build) | 0 defects per 20 items, duplicate rate < 5% |
+| Tutor | Golden rule Q&A and tool-call accuracy | `node eval/tutor.js` (to build) | 100% on published limits, >= 90% tool selection, 0 invented numbers |
+| Unit | Code paths | `npm test` | all green |
+
+`eval/` costs real model calls and is never part of `npm test`. Results go to `eval/results/` (ignored by git).
+Truth in the grader benchmark is ordinal. No official score is claimed.
+
+## Backlog
+
+### Grader
+- [x] Baseline all 8 tasks (ladder, padding, off-topic, retest). Result: 0 violations, spearman 0.98, padding and off-topic punished, retest SD 0.
+- [x] Quote-first examiner prompt with the full IELTS ladder (tried as v2). REJECTED: 1 monotone violation, padding no longer penalised, retest SD 0.01. The existing shape stays.
+- [x] Show the full IELTS band ladder. Rejected with v2 above.
+- [ ] Multi-sample median for borderline cases, only if retest SD says it is needed.
+- [ ] Calibration anchors per band (few-shot) if the ladder shows compression.
+- [x] Evidence fidelity: raw verbatim rate 0.37, now 0.99 after one prompt line. The validator also snaps near misses to the real sentence and drops invented quotes.
+- [ ] Reduce evaluation latency (about 90 s). Run examiner first, stream the score, then fill coaching sections.
+
+### Questions
+- [ ] Anti-repeat memory: embedding dedupe at cosine 0.85 plus a topic taxonomy rotation (DCE reports 34% to 0% collapse).
+- [ ] Deterministic checks: readability and CEFR word-list band per task, chart plausibility, overview exists.
+- [ ] Vision or PNG fit check for rendered charts.
+- [ ] TOEIC Q1-5 picture: render a scene rather than describe one.
+- [ ] Question benchmark script.
+
+### Tutor and agent
+- [x] Golden rule Q&A set (`node eval/tutor.js`, 22 cases, pass^k). Baseline pass^2 0.73.
+- [x] Numeric grounding guard, reference-guided claim check and known-trap lint (`services/guard.js`).
+- [x] PTE traits no longer called half-bands. Tutor invented 73 out of 90 at baseline; now refused.
+- [ ] Memory: keep verbatim learner facts, not only rolling summaries (summaries drop qualifiers; KV-LTM preprint).
+- [ ] Bi-temporal memory: valid-from and superseded-by, so stale advice is retired.
+- [ ] Optional pgvector recall on Neon with a 1024-dim NIM embedding. Verify the model is current first.
+
+### Product defects carried over
+- [ ] Generating and marking flags are shared across tasks.
+- [ ] Read-aloud stops at 1500 characters.
+- [ ] Rate limiter fails open when Redis errors. In-memory store grows without limit with no Redis.
+- [ ] With Postgres down, a TOEFL Build evaluation says its set expired.
+- [ ] README screenshots replaced for the new UI.
+
+## Evidence base
+
+Notes live in `research_notes/LLM grading and tutoring quality/`. Items marked [UNVERIFIED] there must be confirmed against a primary source before they drive a decision.
+
+## Log
+
+- Benchmark harness built (`eval/`), `scoreEssay` exported for score-only runs.
+- Harness bug found and fixed: job offsets were computed before jobs were queued, so every case read case 1's results. Identical rows across cases is the tell.
+- Degrader rebuilt to inject a fixed count of errors per 100 words, so one-sentence items are damaged at every level.
+- Tutor: baseline pass^2 0.73 (invented a PTE 10 to 90 score, called the TOEFL section 0 to 5). Rules tool now returns reporting rules and PTE form gates. The slm fact-checker is flaky in the loop, so the highest-risk confusions are caught by a deterministic lint first.
+- Datasets for absolute calibration: no clean option. ELLIPSE is the best fit but its licence is unverified; the HuggingFace IELTS sets may carry LLM-generated labels; Write & Improve and BEA-2019 bar commercial use. Needs a decision before anything is downloaded.

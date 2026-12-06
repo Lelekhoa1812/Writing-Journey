@@ -334,7 +334,7 @@ async function evaluateWriting(payload, options = {}) {
   const analysis = { ...analysisResult.data, wordCount: measured.wordCount, visualFacts };
   const withAnalysis = { ...preContext, analysis, visualFacts };
 
-  const traitFacts = { ...measured, part: input.part, track: input.track };
+  const traitFacts = { ...measured, part: input.part, track: input.track, answer: input.answer };
   const [examinerResult, diagnosisResult, correctionResult, modelAnswerResult] = await Promise.all([
     runAgent(prompts.examiner(withAnalysis), config.model, (value) => normalizeExaminer(value, input.mode, traitFacts), () => fallbackExaminer(input), [], scoreLimits),
     runAgent(prompts.diagnosis(withAnalysis), config.model, normalizeDiagnosis, fallbackDiagnosis, [], scoreLimits),
@@ -494,7 +494,34 @@ async function assistChat(payload, options = {}) {
   return runChatTurn(payload, { ...options, getConfig });
 }
 
+// Scores only: analysis then examiner, with no coaching agents. The benchmark uses it, so a
+// grader change can be measured without paying for the whole report.
+async function scoreEssay(payload, options = {}) {
+  const config = getConfig(options);
+  const client = options.client || getNimPool();
+  const input = baseInput(payload);
+  const runAgent = makeAgentRunner(client, config, options.callModel);
+  const measured = measureDraft(input.mode, input.part, input.answer, input.track);
+  const preContext = { ...input, ...measured, learnerNotes: '', visualFacts: [] };
+  const analysisResult = await runAgent(prompts.inputAnalyzer(preContext), config.slm, normalizeAnalysis, () => fallbackAnalysis(input), [], { maxTokens: 2048, temperature: 0.2 });
+  const analysis = { ...analysisResult.data, wordCount: measured.wordCount, visualFacts: analysisResult.data.visualFacts || [] };
+  const traitFacts = { ...measured, part: input.part, track: input.track, answer: input.answer };
+  const examinerResult = await runAgent(
+    prompts.examiner({ ...preContext, analysis }),
+    config.model,
+    (value) => normalizeExaminer(value, input.mode, traitFacts),
+    () => fallbackExaminer(input),
+    [],
+    { maxTokens: 4096, temperature: 0 },
+  );
+  const flat = flattenCriteria(examinerResult.data, input.mode, input.part, input.track);
+  const { score, scale } = calculateTaskScore(input.mode, input.part, input.track, flat);
+  return { score, scale, flat, criteria: examinerResult.data.criteria, evidence: Object.values(examinerResult.data.criteria).flatMap((item) => item.evidence || []),
+    evidenceStats: Object.values(examinerResult.data.criteria).reduce((sum, item) => ({ verbatim: sum.verbatim + (item.evidenceStats?.verbatim || 0), snapped: sum.snapped + (item.evidenceStats?.snapped || 0), dropped: sum.dropped + (item.evidenceStats?.dropped || 0) }), { verbatim: 0, snapped: 0, dropped: 0 }), ok: examinerResult.trace.ok, trace: examinerResult.trace, wordCount: measured.wordCount };
+}
+
 module.exports = {
+  scoreEssay,
   assistChat,
   evaluateWriting,
   fallbackAnalysis,

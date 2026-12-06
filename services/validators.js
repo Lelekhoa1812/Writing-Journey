@@ -33,6 +33,43 @@ function clampTrait(raw, max) {
   return Math.max(0, Math.min(max, number));
 }
 
+const squash = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+// Every quote shown to a learner must be their own words. A quote that is verbatim stays. A near
+// miss snaps to the sentence it came from. A quote with no source in the draft is dropped.
+function groundEvidence(items, answer) {
+  const stats = { verbatim: 0, snapped: 0, dropped: 0 };
+  if (!String(answer || '').trim()) return { evidence: [], stats };
+  const haystack = squash(answer);
+  const sentences = (String(answer).replace(/\s+/g, ' ').match(/[^.!?]+[.!?]*/g) || []).map((part) => part.trim()).filter((part) => part.length > 3);
+  const out = [];
+  coerceArray(items).map(String).forEach((raw) => {
+    const quote = raw.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '');
+    if (squash(quote).length < 4) return;
+    const fragments = quote.split(/\.{3}|…/).map(squash).filter((part) => part.length >= 4);
+    if (fragments.length && fragments.every((part) => haystack.includes(part))) {
+      stats.verbatim += 1;
+      out.push(quote);
+      return;
+    }
+    const wanted = new Set(squash(quote).split(' ').filter((word) => word.length > 2));
+    let best = null;
+    let bestShare = 0;
+    sentences.forEach((sentence) => {
+      const words = new Set(squash(sentence).split(' '));
+      const share = wanted.size ? [...wanted].filter((word) => words.has(word)).length / wanted.size : 0;
+      if (share > bestShare) { best = sentence; bestShare = share; }
+    });
+    if (best && bestShare >= 0.6) {
+      stats.snapped += 1;
+      out.push(best.length > 240 ? `${best.slice(0, 237)}...` : best);
+    } else {
+      stats.dropped += 1;
+    }
+  });
+  return { evidence: [...new Set(out)].slice(0, 4), stats };
+}
+
 function normalizeExaminer(value, mode = 'IELTS', facts = {}) {
   const data = requireObject(value, 'examiner');
   const task = getTaskConfig(mode, facts.part || '2', facts.track);
@@ -47,7 +84,7 @@ function normalizeExaminer(value, mode = 'IELTS', facts = {}) {
       max: trait.max,
       label: trait.label,
       reason: coerceString(item.reason ?? data[`${trait.key}_reason`], 'No reason supplied.'),
-      evidence: coerceArray(item.evidence).map(String).slice(0, 4),
+      ...(() => { const grounded = groundEvidence(item.evidence, facts.answer); return { evidence: grounded.evidence, evidenceStats: grounded.stats }; })(),
       nextStep: coerceString(item.nextStep, 'Focus on making this criterion more precise.'),
     };
   });
@@ -188,6 +225,7 @@ function normalizeGeneratedQuestion(value) {
 
 module.exports = {
   CRITERIA,
+  groundEvidence,
   normalizeAnalysis,
   normalizeCorrection,
   normalizeDiagnosis,

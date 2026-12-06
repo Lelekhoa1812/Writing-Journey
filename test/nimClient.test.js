@@ -188,6 +188,7 @@ test('assistChat runs a tool and then returns the model answer', async () => {
           cachedTokens: 4,
         };
       }
+      if (request.json) return { text: '{"contradictions":[]}', toolCalls: [], model: SLM_CHAIN[0], keySlot: 1, cachedTokens: 4 };
       const toolMessage = request.messages.find((item) => item.role === 'tool');
       assert.match(toolMessage.content, /"words":3/);
       return {
@@ -203,7 +204,8 @@ test('assistChat runs a tool and then returns the model answer', async () => {
     { message: 'How many words?', evaluationContext: { mode: 'IELTS', score: 6.5, overview: 'Clear.' } },
     { client },
   );
-  assert.equal(calls, 2);
+  // Two for the tool loop, one for the fact check of a reply that states a rule.
+  assert.equal(calls, 3);
   assert.equal(result.reply, 'The draft has 3 words.');
   assert.equal(result.keySlot, 1);
   assert.deepEqual(result.tools, [{ tool: 'count_words', ok: true }]);

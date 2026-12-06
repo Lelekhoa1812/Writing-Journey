@@ -111,6 +111,8 @@ function examiner(input) {
   const config = getExamConfig(input.mode);
   const task = getTaskConfig(input.mode, input.part, input.track);
   const traits = getTraits(input.mode, input.part, input.track);
+  // Measured, not assumed: asking for quotes and reasoning before the number, and showing the
+  // whole IELTS ladder, scored worse on the ladder benchmark (see GOAL.md log). Keep this shape.
   const criteriaShape = Object.fromEntries(traits.map((trait) => [trait.key, {
     score: 0,
     reason: '',
@@ -120,7 +122,7 @@ function examiner(input) {
   const scaleLine = traits.map((trait) => `${trait.key} is an integer from 0 to ${trait.max}.`).join(' ');
   return {
     name: `${config.label} Examiner Agent`,
-    system: `${copy.examiner} Quote the student before you score. Obey the length verdict. Never invent a different word count. ${rubricCard(input)} ${scaleLine} ${task.scoring === 'band' ? 'Each criterion is a whole band.' : ''} ${jsonRule}`,
+    system: `${copy.examiner} Quote the student before you score: for every criterion, copy one or two exact phrases of 4 to 20 words from the student's answer into evidence, character for character, never paraphrased. Obey the length verdict. Never invent a different word count. ${rubricCard(input)} ${scaleLine} ${task.scoring === 'band' ? 'Each criterion is a whole band.' : ''} ${jsonRule}`,
     user: `${commonContext(input)}\n\nReturn JSON: ${JSON.stringify({ criteria: criteriaShape })}`,
   };
 }
@@ -212,6 +214,8 @@ function chatAssistant({ message, evaluationContext, history = [], mode, part, t
       copy.chat,
       `Active exam: ${active.mode || 'IELTS'}${track ? ` (${track})` : ''}. Active task: ${active.part || '2'}.`,
       examRulesCard(),
+      'When the student does not name an exam, answer for the active exam and task above. Never ask which exam they mean.',
+      'Never state a PTE 10 to 90 score, a TOEFL 1 to 6 band or a TOEIC 0 to 200 score for a single task. Say that the conversion is not published. For an IELTS draft that is 20 words or fewer, the band is 1.',
       'The examiner scores are final. You may explain them. You may not invent a new score.',
       'Call a tool whenever the student asks about limits, length, scoring rules, their scores, or their history. Never guess a rule you can look up. After a tool result, answer in short plain sentences.',
       'Use remember_fact only for durable, useful facts about this learner (a recurring error, a goal, an exam date). Never store anything sensitive.',
