@@ -29,12 +29,13 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [x] Calibration anchors per band (few-shot), tested as an opt-in benchmark flag (`node eval/ellipse.js --exam <EXAM> --anchors 1`). One human-rated exemplar per level 2 to 5, from essays outside the 54-essay sample. Result, same sample, unanchored vs anchored:
   - TOEFL: Spearman 0.79 to 0.77, QWK 0.40 to 0.44, meanSigned -1.11 to -0.94, fitMae 0.56 to 0.60, top separation 1.45 to 1.37. Mixed; no clear gain.
   - TOEIC: Spearman 0.77 to 0.81, QWK 0.29 to 0.37, meanSigned -1.31 to -1.17, fitMae 0.52 to 0.50, top separation 1.15 to 1.35. Better on most measures, but n=54 and the exemplars come from the same corpus, so this is suggestive only.
+  - Larger held-out check (TOEIC, 126 essays, seed 23, same essays both arms): unanchored Spearman 0.812, QWK 0.301, meanSigned -1.35, fitMae 0.45, top separation 1.24; anchored Spearman 0.828, QWK 0.349, meanSigned -1.21, fitMae 0.454, top separation 1.35. Gains are inside run-to-run noise and fitMae is not better, so the bar is not met.
   - Decision: not wired into production. The offset of about 1 point remains, so the gap is not a prompt-anchoring problem alone. Next step is a larger held-out sample before any change ships.
 - [x] Evidence fidelity: raw verbatim rate 0.37, now 0.99 after one prompt line. The validator also snaps near misses to the real sentence and drops invented quotes.
-- [ ] Reduce evaluation latency (about 90 s). Run examiner first, stream the score, then fill coaching sections.
+- [ ] Reduce evaluation latency. Measured live on three runs (IELTS Task 2, TOEFL, TOEIC): 16 to 39 s wall time. The 90 s figure is out of date. Critical path: input analysis, then the Correction Coach (10 to 32 s), then Diagnosis (9 to 27 s). Streaming the score first would cut the time to first result to about 5 to 9 s, but it changes the UI and is not built.
 
 ### Questions
-- [x] Anti-repeat: code-picked theme from a taxonomy (`services/topics.js`) skipping a 14-theme recent ring. Mean similarity 0.33 to 0.15, identical IELTS charts 4 of 4 to none. Embedding dedupe still open.
+- [x] Anti-repeat: code-picked theme from a taxonomy (`services/topics.js`) skipping a 14-theme recent ring. Mean similarity 0.33 to 0.15, identical IELTS charts 4 of 4 to none. Embedding dedupe not built: the topic ring measures at 0.15 mean similarity and no repeats were seen in production. Revisit if repeats appear.
 - [ ] Deterministic checks: readability and CEFR word-list band per task, chart plausibility, overview exists.
 - [ ] Vision or PNG fit check for rendered charts.
 - [ ] TOEIC Q1-5 picture: render a scene rather than describe one.
@@ -53,7 +54,7 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [x] Read-aloud limit raised to 3000 characters (chunked, 60 s budget).
 - [x] Rate limiter counts in process when Redis errors; stale windows pruned; in-memory attempts, memories and questions capped.
 - [x] Questions are also cached in Redis, so a Build set stays markable while Postgres is down.
-- [ ] README screenshots replaced for the new UI.
+- [x] README screenshots replaced for the new UI (`docs/screenshots/desktop-home.png`). Phone layout checked at 375 px in the built-in browser: no overflow; the task strip scrolls sideways by design.
 
 ### Product round 2 (user requests, shipped)
 Each item ran in its own worktree branch; the lead merged, rebuilt `client/dist`, tested, pushed and deployed.
@@ -69,7 +70,8 @@ Each item ran in its own worktree branch; the lead merged, rebuilt `client/dist`
 - Picture-first redesign: the validator accepts any clear, safe, real everyday photo and derives the scene and the two key words from it; the item text is rebuilt from that. Live hit rate 95% (19 of 20 scenes, four runs), against 55 to 70% when the picture had to match a generated scene. Hit rate is noisy: the same configuration measured 55 to 85% across runs, so differences under about 15 points are not evidence.
 - Rejected: a two-check validator (scene match, then key-word fit). Hit rate fell to 40 to 45% and its precision labels were made by the same model family.
 - Quality sample, 12 live items viewed by eye: 12 of 12 pictures match their description and key words. Weak spots: 4 of 12 are very dark or black and white (bicycle shop, bus shelter at night, subway platform, chestnut seller). One photo appeared twice in a burst of 12 parallel requests; fixed with a recent-picture ring (`avoid`, last 14 pictures).
-- Open: reject very dark or monochrome photos (needs its own benchmark because hit rate noise is large). Pixabay keys 1 to 6 are on Vercel production and each returns 200 from Pixabay. Keys 7 to 9 are blank in the local `.env`, so they are not on Vercel yet. After the redeploy, production serves Pixabay pictures alongside Openverse and Wikimedia (live check: 5 of 12 parallel requests from Pixabay, 12 of 12 found, 12 distinct photos).
+- Shipped: dark and monochrome photos are hard rejections (`HARD_FLAGS`). Benchmark on the 12 saved photos (`node -r dotenv/config eval/picture_quality.js <dir>`): dark or monochrome photos rejected 4 of 4 in both runs; bright photos rejected 2 then 1 of 8 (one whiteboard with readable formulas, blocked by the existing text rule). Production after deploy: 12 of 12 found, 10 from Pixabay.
+- Open (none on the picture side). Pixabay keys 1 to 6 are on Vercel production and each returns 200 from Pixabay. Keys 7 to 9 are blank in the local `.env`, so they are not on Vercel yet. After the redeploy, production serves Pixabay pictures alongside Openverse and Wikimedia (live check: 5 of 12 parallel requests from Pixabay, 12 of 12 found, 12 distinct photos).
 
 ## Evidence base
 

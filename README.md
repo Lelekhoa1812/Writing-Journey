@@ -4,6 +4,8 @@ Writer is a practice desk for the writing sections of four English exams: **IELT
 
 Live demo: https://writer-three-mocha.vercel.app
 
+![The Writer desk on desktop: the task setup panel on the left, the question generator and answer sheet on the right](docs/screenshots/desktop-home.png)
+
 ## Naming
 
 The product is called Writer. Its storage and protocol identifiers keep the `wj` prefix (localStorage keys `wj-*`, Redis keys `wj:*`, Postgres tables `wj_*`, the `wj_lid` cookie and `WJ_*` variables), because renaming them would orphan existing learner data and configuration.
