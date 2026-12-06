@@ -13,7 +13,7 @@ const { getExamConfig, getTaskConfig, getTraits, getTrack, normalizeMode, scaleF
 const { getWordCount, measureDraft } = require('./score');
 const { rubricCard } = require('./rubric');
 const { getNimPool, runToolLoop } = require('./nimClient');
-const { claimNote, contradictions, knownTraps, correctionNote, sourcesFrom, ungroundedNumbers } = require('./guard');
+const { claimNote, contradictions, knownTraps, repairTraps, correctionNote, sourcesFrom, ungroundedNumbers } = require('./guard');
 
 const MAX_MESSAGE = 2000;
 const COMPACT_AT = 14;
@@ -377,6 +377,8 @@ async function runChatTurn(payload = {}, options = {}) {
         if (fixed) reply = fixed;
       } catch (error) { /* keep the first draft */ }
     }
+    // A rewrite can repeat the mistake. The published fact replaces it.
+    reply = repairTraps(reply, active.exam);
   }
   await store.appendTurns(scoped, [
     { role: 'user', content: message },

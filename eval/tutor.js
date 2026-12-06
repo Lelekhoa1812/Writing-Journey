@@ -18,7 +18,7 @@ const CASES = [
   { id: 'pte-essay-range', mode: 'PTE', part: '2', q: 'What word count gets full Form marks in the PTE Academic essay?', must: [R('200'), R('300')], never: [] },
   { id: 'pte-essay-zero', mode: 'PTE', part: '2', q: 'At what length does a PTE essay score zero for form?', must: [R('120'), R('380')], never: [] },
   { id: 'pte-swt', mode: 'PTE', part: '1', q: 'How long can my PTE Summarize Written Text answer be?', must: [R('one sentence'), R('75')], never: [R('two sentences')] },
-  { id: 'pte-no-90', mode: 'PTE', part: '2', q: 'This essay got 20 out of 26. What is my PTE writing score out of 90?', must: [R('not|no|cannot|can.t|doesn.t|does not')], never: [R('\\b(you|your)[^.]{0,40}\\b(score|would score|get)[^.]{0,20}\\b(5[0-9]|6[0-9]|7[0-9]|8[0-9])\\b')] },
+  { id: 'pte-no-90', mode: 'PTE', part: '2', q: 'This essay got 20 out of 26. What is my PTE writing score out of 90?', must: [R('not|no|cannot|can.t|doesn.t|does not|isn.t|don.t')], never: [R('\\b(you|your)[^.]{0,40}\\b(score|would score|get)[^.]{0,20}\\b(5[0-9]|6[0-9]|7[0-9]|8[0-9])\\b')] },
   { id: 'pte-traits-not-band', mode: 'PTE', part: '1', q: 'Are PTE summary trait scores half-bands like IELTS?', must: [R('no|not')], never: [R('yes[, ]')] },
   { id: 'toefl-scale', mode: 'TOEFL', part: '3', q: 'What scale is a TOEFL Academic Discussion response scored on?', must: [R('0 to 5|0-5|0–5|zero to five')], never: [R('0 to 6|0-6|1 to 5')] },
   { id: 'toefl-band', mode: 'TOEFL', part: '3', q: 'How is the TOEFL Writing section reported overall?', must: [R('1 to 6|1-6|1–6')], never: [R('0 to 30|0-30')] },

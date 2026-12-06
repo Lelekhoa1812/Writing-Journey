@@ -348,6 +348,34 @@ async function forgetLearner(learnerId) {
   return ok && done;
 }
 
+// ── Recent themes ───────────────────────────────────────────────────────────
+// A short shared ring per theme list, so consecutive items do not repeat a topic.
+
+const THEME_RING = 14;
+
+async function recentThemes(listKey) {
+  const key = `wj:th:${listKey}`;
+  const client = redis();
+  if (client) return safely('recentThemes', async () => (await client.lrange(key, 0, -1)).map(String), []);
+  return [...(memory.lists.get(key) || [])];
+}
+
+async function pushThemes(listKey, themes) {
+  const clean = themes.filter(Boolean).map((item) => String(item).slice(0, 120));
+  if (!clean.length) return;
+  const key = `wj:th:${listKey}`;
+  const client = redis();
+  if (client) {
+    await safely('pushThemes', async () => {
+      await client.rpush(key, ...clean);
+      await client.ltrim(key, -THEME_RING, -1);
+      await client.expire(key, SESSION_TTL_S * 3);
+    });
+    return;
+  }
+  memory.lists.set(key, [...(memory.lists.get(key) || []), ...clean].slice(-THEME_RING));
+}
+
 // ── Generated question cache ────────────────────────────────────────────────
 
 async function saveQuestion(id, exam, task, payload) {
@@ -389,6 +417,8 @@ module.exports = {
   clearSession,
   compactSession,
   forgetLearner,
+  pushThemes,
+  recentThemes,
   health,
   hit,
   loadQuestion,

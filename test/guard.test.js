@@ -30,3 +30,11 @@ test('a fact-check quote that is not in the reply is ignored', async () => {
   const hit = { complete: async () => ({ text: '{"contradictions":["The essay is scored out of 9 points."]}' }) };
   assert.deepEqual(await contradictions({ client: hit, reply: 'The essay is scored out of 9 points.', facts: 'x' }), ['The essay is scored out of 9 points.']);
 });
+
+test('repairTraps swaps a repeated TOEFL error for the published fact', () => {
+  const { repairTraps } = require('../services/guard');
+  const out = repairTraps('TOEFL iBT Writing is reported on a 0 to 5 band in half steps. Plan your time well.', 'TOEFL');
+  assert.match(out, /1 to 6 band/);
+  assert.match(out, /Plan your time well/);
+  assert.equal(repairTraps('The section is reported on a 1 to 6 band.', 'TOEFL'), 'The section is reported on a 1 to 6 band.');
+});

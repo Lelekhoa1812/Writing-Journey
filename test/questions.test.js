@@ -151,3 +151,40 @@ test('a flagged item needs the large model to agree before it is replaced', asyn
   assert.ok(models.includes('big'), 'the large model was consulted');
   assert.equal(generated.verified.fallback, false);
 });
+
+test('a Build a Sentence set keeps its valid items and fills spoiled ones from stock', () => {
+  const input = { mode: 'TOEFL', track: 'ibt', part: '1' };
+  const stock = questions.fallbackRaw(input);
+  const raw = { items: stock.items.map((item) => ({ ...item })) };
+  raw.items[1].answer = ['too', 'few'];
+  raw.items[3].answer = raw.items[3].answer.map(() => 'same');
+  const out = questions.normalizeQuestion(raw, input);
+  assert.equal(out.stimulus.items.length, stock.items.length);
+  assert.equal(out.stimulus.items[0].context, stock.items[0].context);
+});
+
+test('a TOEFL professor post that keeps talking after its question is cut at the question', () => {
+  const input = { mode: 'TOEFL', track: 'ibt', part: '3' };
+  const base = questions.fallbackRaw(input);
+  const raw = JSON.parse(JSON.stringify(base));
+  raw.professor.text = `${raw.professor.text.replace(/\s*$/, '')} Please answer in the forum by Friday.`;
+  const out = questions.normalizeQuestion(raw, input);
+  assert.ok(/\?$/.test(out.stimulus.professor.text));
+});
+
+test('a TOEIC email with no directions gets the standard ETS form', () => {
+  const input = { mode: 'TOEIC', track: 'writing', part: '2' };
+  const raw = questions.fallbackRaw(input);
+  delete raw.role;
+  delete raw.requirement;
+  delete raw.requiredTasks;
+  const out = questions.normalizeQuestion(raw, input);
+  assert.match(out.question, /ask at least TWO questions and make ONE request/);
+  assert.equal(out.stimulus.requiredTasks, 2);
+});
+
+test('the TOEIC opinion essay accepts an opinion directive that is not a question', () => {
+  const input = { mode: 'TOEIC', track: 'writing', part: '3' };
+  const out = questions.normalizeQuestion({ question: 'Some people think that working from home makes employees more productive than working in an office. Express your opinion about this idea and explain why.' }, input);
+  assert.match(out.question, /Express your opinion/);
+});

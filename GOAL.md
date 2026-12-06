@@ -29,11 +29,11 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [ ] Reduce evaluation latency (about 90 s). Run examiner first, stream the score, then fill coaching sections.
 
 ### Questions
-- [ ] Anti-repeat memory: embedding dedupe at cosine 0.85 plus a topic taxonomy rotation (DCE reports 34% to 0% collapse).
+- [x] Anti-repeat: code-picked theme from a taxonomy (`services/topics.js`) skipping a 14-theme recent ring. Mean similarity 0.33 to 0.15, identical IELTS charts 4 of 4 to none. Embedding dedupe still open.
 - [ ] Deterministic checks: readability and CEFR word-list band per task, chart plausibility, overview exists.
 - [ ] Vision or PNG fit check for rendered charts.
 - [ ] TOEIC Q1-5 picture: render a scene rather than describe one.
-- [ ] Question benchmark script.
+- [x] Question benchmark script (`node eval/questions.js`). Baseline: fallback 9%, TOEIC Q8 100% fallback, IELTS Task 1 identical 4 of 4.
 
 ### Tutor and agent
 - [x] Golden rule Q&A set (`node eval/tutor.js`, 22 cases, pass^k). Baseline pass^2 0.73.
@@ -55,6 +55,9 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 Notes live in `research_notes/LLM grading and tutoring quality/`. Items marked [UNVERIFIED] there must be confirmed against a primary source before they drive a decision.
 
 ## Log
+
+- Questions: TOEIC Q8 always fell back because the validator demanded a trailing question mark; real prompts end in a directive. Fixed. TOEFL Build rejected the whole set for one bad tile; now keeps valid items and fills gaps from stock. TOEFL discussion cuts a professor post at its question. TOEIC email gets the standard ETS directions when the model omits them. At moderate load fallback is 0 of 30.
+- Burst load: six parallel generations exhausted the key pool and the last tasks fell back to stock items. Graceful, but a queue or a retry after cooldown would serve better.
 
 - Benchmark harness built (`eval/`), `scoreEssay` exported for score-only runs.
 - Harness bug found and fixed: job offsets were computed before jobs were queued, so every case read case 1's results. Identical rows across cases is the tell.

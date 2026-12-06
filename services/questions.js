@@ -63,7 +63,7 @@ const ESSAY_ENDINGS = [
 ];
 
 function describeTopic(input) {
-  return input.topicHint ? `Theme hint: ${input.topicHint}. ` : '';
+  return input.topicHint ? `Write the item on this theme and do not substitute another: ${input.topicHint}. ` : '';
 }
 
 function buildQuestionPrompt(input) {
@@ -112,7 +112,7 @@ function buildQuestionPrompt(input) {
     rules = 'Workplace or community emails. requiredTasks is 2 or 3 and must match the requirement sentence.';
   } else {
     shape = { question: 'A single question about a familiar issue asking the writer to give and support an opinion (a choice between options or agree/disagree).' };
-    rules = 'Familiar everyday issues: work, study, travel, technology, community. One question, one or two sentences.';
+    rules = 'Familiar everyday issues: work, study, travel, technology, community. One prompt of one or two sentences in a standard TOEIC form, such as "Do you agree or disagree with the following statement? ..." or "Which do you prefer, X or Y? Explain why."';
   }
 
   return {
@@ -181,10 +181,10 @@ function normalizeQuestion(raw, input) {
     const prompt = words(raw.question, 18, 90, 'question');
     out.question = `${prompt}\n\nWrite a 200 to 300 word essay. You have 20 minutes.`;
   } else if (mode === 'TOEFL' && task.kind === 'build') {
-    const items = list(raw.items, task.practiceItems, task.practiceItems, 'items').map((item, index) => {
+    const makeItem = (item, index) => {
       const label = `item ${index + 1}`;
-      const answer = list(item.answer, 4, 7, `${label} answer`).map((tile) => str(tile, 1, 24, `${label} tile`));
-      const distractors = (Array.isArray(item.distractors) ? item.distractors : []).slice(0, 1).map((tile) => str(tile, 1, 24, `${label} distractor`));
+      const answer = list(item.answer, 4, 7, `${label} answer`).map((tile) => str(tile, 1, 34, `${label} tile`));
+      const distractors = (Array.isArray(item.distractors) ? item.distractors : []).slice(0, 1).map((tile) => str(tile, 1, 34, `${label} distractor`));
       const tiles = [...answer, ...distractors];
       const unique = new Set(tiles.map((tile) => tile.toLowerCase()));
       if (unique.size !== tiles.length) throw new QuestionError(`${label} has duplicate tiles`);
@@ -201,7 +201,23 @@ function normalizeQuestion(raw, input) {
         answer,
         sentence,
       };
+    };
+    // Keep every valid item. If the model spoiled a few, stock items fill the gaps, so one bad item
+    // no longer replaces the whole set.
+    const given = Array.isArray(raw.items) ? raw.items : [];
+    const items = [];
+    given.forEach((item, index) => {
+      if (items.length >= task.practiceItems) return;
+      try { items.push(makeItem(item, items.length)); } catch (error) { /* drop this item */ }
     });
+    if (items.length < 3) throw new QuestionError('fewer than three usable items');
+    const stock = fallbackRaw(input).items || [];
+    for (let i = 0; items.length < task.practiceItems && i < stock.length; i += 1) {
+      const ctx = String(stock[i].context || '').toLowerCase();
+      if (items.some((item) => item.context.toLowerCase() === ctx)) continue;
+      items.push(makeItem(stock[i], items.length));
+    }
+    if (items.length !== task.practiceItems) throw new QuestionError(`items needs ${task.practiceItems} usable items`);
     out.stimulus.items = items;
     out.question = 'Make an appropriate sentence for each exchange. Move the words and phrases into the blanks.\n\n' + items.map((item, index) => `${index + 1}. ${item.context}\n   ${item.prefix} ${'_____ '.repeat(item.blanks)}${item.suffix}`.replace(/\s+\n/g, '\n')).join('\n\n');
   } else if (mode === 'TOEFL' && task.kind === 'email') {
@@ -212,7 +228,9 @@ function normalizeQuestion(raw, input) {
     out.stimulus.goals = goals;
   } else if (mode === 'TOEFL') {
     const subject = str(raw.subject, 3, 40, 'subject');
-    const professor = { name: str(raw.professor?.name, 3, 40, 'professor name'), text: words(raw.professor?.text, 40, 120, 'professor post') };
+    // A post that asks its question and then keeps talking is cut at the question. No question at all is rejected.
+    const cutAtQuestion = (value) => { const text = String(value ?? '').trim(); const last = text.lastIndexOf('?'); return last > 0 ? text.slice(0, last + 1) : text; };
+    const professor = { name: str(raw.professor?.name, 3, 40, 'professor name'), text: words(cutAtQuestion(raw.professor?.text), 40, 120, 'professor post') };
     const posts = list(raw.posts, 2, 2, 'posts').map((post, index) => ({ name: str(post?.name, 2, 24, `student ${index + 1} name`), text: words(post?.text, 18, 70, `student post ${index + 1}`) }));
     if (!/\?\s*$/.test(professor.text)) throw new QuestionError('the professor post must end with a question');
     out.question = [
@@ -241,16 +259,18 @@ function normalizeQuestion(raw, input) {
       subject: str(raw.email?.subject, 3, 90, 'email subject'),
       body: words(raw.email?.body, 35, 120, 'email body'),
     };
-    const role = str(raw.role, 12, 160, 'role');
-    const requirement = str(raw.requirement, 10, 160, 'requirement');
-    const tasks = Number(raw.requiredTasks);
+    // The directions follow ETS wording. A model that omits them gets the standard form.
+    const role = String(raw.role || '').trim().length >= 12 ? str(raw.role, 12, 160, 'role') : `Respond to the email as if you are ${email.to}.`;
+    const requirement = String(raw.requirement || '').trim().length >= 10 ? str(raw.requirement, 10, 160, 'requirement') : 'ask at least TWO questions and make ONE request';
+    const tasks = Number(raw.requiredTasks) || 2;
     if (![2, 3].includes(tasks)) throw new QuestionError('requiredTasks must be 2 or 3');
     out.question = `From: ${email.from}\nTo: ${email.to}\nSubject: ${email.subject}\n\n${email.body}\n\nDirections: Respond to the email. ${role.replace(/\.?$/, '.')} In your email, ${requirement.replace(/\.?$/, '.')}`;
     out.stimulus.email = email;
     out.stimulus.requiredTasks = tasks;
   } else {
     const prompt = str(raw.question, 40, 360, 'question');
-    if (!/\?\s*$/.test(prompt)) throw new QuestionError('the question must end with a question mark');
+    // Real Question 8 prompts end in a question or an opinion directive.
+    if (!/\?/.test(prompt) && !/(your opinion|agree or disagree|explain why|which (do|would) you|prefer)/i.test(prompt)) throw new QuestionError('the prompt must ask for an opinion');
     out.question = `Directions: In this part of the test, you will write an essay in response to a question that asks you to state, explain, and support your opinion on an issue. Typically, an effective essay will contain a minimum of 300 words.\n\n${prompt}\n\nGive reasons or examples to support your opinion.`;
   }
   return out;

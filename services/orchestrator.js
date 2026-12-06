@@ -14,6 +14,7 @@ const { runJsonAgent } = require('./azureClient');
 const { getNimPool } = require('./nimClient');
 const store = require('./store');
 const questions = require('./questions');
+const topics = require('./topics');
 const { runChatTurn } = require('./agent');
 
 function getConfig(overrides = {}) {
@@ -425,9 +426,14 @@ async function generateQuestion(payload, options = {}) {
   let verdict = { ok: true, issues: [] };
   let usedFallback = false;
 
+  // Code picks the theme so repeated requests spread across topics. A learner's own topic wins.
+  const typed = String(payload.topic || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const chosen = typed ? null : topics.chooseTheme(input.mode, task, await store.recentThemes(topics.listFor(input.mode, task)));
+  const topicHint = typed || topics.themeHint(chosen);
+
   // Two attempts. Each attempt may retry on invalid content. The verifier can ask for one more.
   for (let attempt = 0; attempt < 2 && !composed; attempt += 1) {
-    const prompt = questions.buildQuestionPrompt({ ...input, topicHint: String(payload.topic || '').replace(/\s+/g, ' ').trim().slice(0, 120) });
+    const prompt = questions.buildQuestionPrompt({ ...input, topicHint });
     const result = await runJsonAgent({
       client,
       model: config.slm,
@@ -477,6 +483,7 @@ async function generateQuestion(payload, options = {}) {
     usedFallback = true;
   }
 
+  if (chosen && !usedFallback) await store.pushThemes(chosen.listKey, [chosen.theme, chosen.chartType]);
   const full = questions.buildPayload(input, composed, { verified: { ok: !usedFallback && !verdict.unchecked, fallback: usedFallback, unchecked: Boolean(verdict.unchecked), issues: verdict.issues } });
   await store.saveQuestion(full.id, input.mode, `${input.track}:${input.part}`, full);
   const { stimulus, ...rest } = full;

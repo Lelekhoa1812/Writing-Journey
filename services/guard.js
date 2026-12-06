@@ -55,15 +55,18 @@ async function contradictions({ client, reply, facts, timeoutMs }) {
 const TRAPS = [
   {
     exam: 'TOEFL',
+    fix: 'Each TOEFL task is rated 0 to 5, and the Writing section is reported on a 1 to 6 band in half steps.',
     // The section is reported 1 to 6. Only a task is rated 0 to 5.
     test: (sentence) => /\b(section|overall|final|reported|report)\b/i.test(sentence) && /\b0\s*(to|-|–)\s*5\b/.test(sentence) && !/\btask\b/i.test(sentence) && !/1\s*(to|-|–)\s*6/.test(sentence),
   },
   {
     exam: 'TOEFL',
+    fix: 'ETS does not publish how task ratings combine into the 1 to 6 band.',
     test: (sentence) => /\b(averag|mean of|rounded)/i.test(sentence) && /\b(tasks?|section|writing)\b/i.test(sentence),
   },
   {
     exam: 'PTE',
+    fix: 'PTE trait scores are whole points on each trait, not half-bands.',
     test: (sentence) => /\bhalf[- ]?band/i.test(sentence) && !/\b(not|no|never|unlike|isn.t|aren.t)\b/i.test(sentence),
   },
 ];
@@ -77,8 +80,24 @@ function knownTraps(reply, mode) {
     .slice(0, 3);
 }
 
+// Last resort when a rewrite repeats the error: swap each offending sentence for the published fact.
+function repairTraps(reply, mode) {
+  const bad = knownTraps(reply, mode);
+  if (!bad.length) return reply;
+  const flat = String(reply || '').replace(/\s+/g, ' ');
+  let out = flat;
+  const used = new Set();
+  bad.forEach((sentence) => {
+    const trap = TRAPS.find((item) => item.exam === mode && item.test(sentence));
+    if (!trap) return;
+    out = out.replace(sentence, used.has(trap.fix) ? '' : trap.fix);
+    used.add(trap.fix);
+  });
+  return out.replace(/\s{2,}/g, ' ').trim();
+}
+
 function claimNote(quotes) {
   return `A fact-check found these statements that the published limits and tool results do not support: ${quotes.map((quote) => `"${quote}"`).join('; ')}. Rewrite the answer without them, using only the published facts. If something is not published, say so. Keep it short.`;
 }
 
-module.exports = { knownTraps, claimNote, contradictions, correctionNote, numbersIn, sourcesFrom, ungroundedNumbers };
+module.exports = { repairTraps, knownTraps, claimNote, contradictions, correctionNote, numbersIn, sourcesFrom, ungroundedNumbers };
