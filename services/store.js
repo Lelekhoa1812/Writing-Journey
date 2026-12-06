@@ -16,6 +16,8 @@ const memory = {
   attempts: [],
   memories: [],
   questions: new Map(),
+  images: new Map(),
+  imageQueries: new Map(),
 };
 
 let redisClient;
@@ -67,6 +69,8 @@ function resetStore() {
   memory.attempts.length = 0;
   memory.memories.length = 0;
   memory.questions.clear();
+  memory.images.clear();
+  memory.imageQueries.clear();
 }
 
 async function ensureSchema() {
@@ -442,8 +446,55 @@ function health() {
   };
 }
 
+// ── Picture cache: validated images (7 days). Redis first, in-process map when Redis is absent or down ──
+
+const IMAGE_TTL_S = 60 * 60 * 24 * 7;
+const IMAGE_CACHE_LIMIT = 500;
+
+function trimMap(map) {
+  while (map.size > IMAGE_CACHE_LIMIT) map.delete(map.keys().next().value);
+}
+
+async function saveImage(record) {
+  const client = redis();
+  if (client) await safely('saveImage', () => client.set(`wj:img:${record.id}`, JSON.stringify(record), { ex: IMAGE_TTL_S }), null);
+  memory.images.set(record.id, { record, exp: Date.now() + IMAGE_TTL_S * 1000 });
+  trimMap(memory.images);
+}
+
+async function loadImage(id) {
+  const client = redis();
+  if (client) {
+    const value = await safely('loadImage', () => client.get(`wj:img:${id}`), null);
+    if (value) {
+      const record = await safely('parseImage', async () => (typeof value === 'string' ? JSON.parse(value) : value), null);
+      if (record) return record;
+    }
+  }
+  const hit = memory.images.get(id);
+  return hit && hit.exp > Date.now() ? hit.record : null;
+}
+
+async function rememberImageQuery(key, id) {
+  const client = redis();
+  if (client) await safely('rememberImageQuery', () => client.set(`wj:imgq:${key}`, id, { ex: IMAGE_TTL_S }), null);
+  memory.imageQueries.set(key, { id, exp: Date.now() + IMAGE_TTL_S * 1000 });
+  trimMap(memory.imageQueries);
+}
+
+async function imageQueryId(key) {
+  const client = redis();
+  if (client) {
+    const value = await safely('imageQueryId', () => client.get(`wj:imgq:${key}`), null);
+    if (value) return String(value);
+  }
+  const hit = memory.imageQueries.get(key);
+  return hit && hit.exp > Date.now() ? hit.id : null;
+}
+
 module.exports = {
   __setRedisForTest,
+  IMAGE_TTL_S,
   MEMORY_LIMIT,
   SESSION_TTL_S,
   WINDOW_TURNS,
@@ -451,6 +502,8 @@ module.exports = {
   clearSession,
   compactSession,
   forgetLearner,
+  imageQueryId,
+  loadImage,
   pushThemes,
   recentThemes,
   health,
@@ -462,7 +515,9 @@ module.exports = {
   recentAttempts,
   recordAttempt,
   remember,
+  rememberImageQuery,
   resetStore,
+  saveImage,
   saveQuestion,
   touchLearner,
 };

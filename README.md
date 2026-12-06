@@ -95,6 +95,8 @@ Copy `.env.example` to `.env` for local work. `.env` is git-ignored. Never commi
 | `FISH_AUDIO_TTS_MODEL` | Speech model. Default `s3-pro-free`. A paid model runs only when this is set. |
 | `WJ_SAMPLES` | Examiner samples per essay in the benchmark scorer. Default 1. Not used by the server. |
 | `WJ_DEBUG` | When set, logs store errors. |
+| `WJ_IMAGES` | Set to `0` to skip the picture step for TOEIC picture items. |
+| `WJ_IMAGE_ALLOW_UNLICENSED` | Set to `1` to let an unfiltered DuckDuckGo result through when the filtered search finds nothing. Those results have an unknown licence. Default off. |
 | `PORT` | HTTP port. Default 3000. |
 | `NODE_ENV` | `production` marks the learner cookie `Secure`. Vercel sets `VERCEL`, which does the same. |
 
@@ -123,7 +125,20 @@ Rate limits are per learner. The same limit applies per address at three times t
 | `POST /chat-assist` | 40 every 10 minutes | 270 s | One tutor turn. `message` is 2,000 characters at most. |
 | `POST /chat-reset` | None | None | Clears one chat session |
 | `POST /tts` | 40 every 10 minutes | 90 s | MP3 speech. Accepts up to 6,000 characters and reads the first 3,000. |
+| `GET /image/:id` | 240 every 10 minutes per learner | None | A validated picture for a TOEIC picture item. Streams the image and never shows its upstream URL. |
 | `DELETE /memory` | None | None | Erases everything remembered about the learner |
+
+## Pictures for picture items
+
+The TOEIC "Write a sentence based on a picture" task gets a real photograph (`services/images.js`). The question generator writes two or three caption-style search queries. Providers are tried in order: Openverse (commercial and modification licences), Wikimedia Commons (bitmap files) and DuckDuckGo image search. DuckDuckGo is unofficial. It has no documented API, its endpoints may change, it can rate limit or block, and its licence filter is not documented, so its results are marked as not verified per image.
+
+Licences allowed: CC0, Public Domain Mark, CC BY and CC BY-SA. NC and ND licences are refused. Stock-photo domains (Shutterstock, Getty, Alamy, iStock, Dreamstime, Depositphotos, Adobe Stock, 123RF) are refused.
+
+Each candidate is downloaded through a guarded fetch: https only, public addresses only (checked again at connect time), at most three redirects, 8 seconds, 4 MB, and JPEG, PNG or WebP only. Dimensions come from the file header, so no image library is needed. The long side must be at least 800 px and the aspect ratio between 1:1.2 portrait and 2.2:1 landscape. A vision model then checks that the picture fits the scene and both key words, has no watermark, logo, collage, screenshot, illustration or distressing content, and scores at least 4 of 5 for quality. At most six candidates are validated, two at a time.
+
+The validated picture is stored server-side for 7 days (Redis, or an in-process map when Redis is absent). Its alt text comes from the validator. If nothing passes, the text description stays and the item's `verified.image` records the reason.
+
+Live trial: `DOTENV_CONFIG_PATH=.env node -r dotenv/config eval/images.js`. It costs real calls and writes to `eval/results/`.
 
 The learner id is an httpOnly cookie named `wj_lid`, valid for a year. The request body cannot choose it. Answer keys for Build a Sentence never leave the server.
 

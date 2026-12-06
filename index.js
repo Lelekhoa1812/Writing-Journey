@@ -8,8 +8,10 @@ const { loadNimKeys } = require('./services/nimClient');
 const { publicCatalog } = require('./services/examConfig');
 const { loadFishKeys, synthesize } = require('./services/tts');
 const store = require('./services/store');
+const { fetchImage } = require('./services/images');
 
 const app = express();
+const IMAGE_ID = /^[a-f0-9]{24}$/;
 const PORT = process.env.PORT || 3000;
 const COOKIE = 'wj_lid';
 const LEARNER_ID = /^[a-f0-9]{24}$/;
@@ -31,6 +33,7 @@ const RATES = {
   question: { limit: 40, windowS: 3600 },
   chat: { limit: 40, windowS: 600 },
   tts: { limit: 40, windowS: 600 },
+  image: { limit: 240, windowS: 600 },
 };
 
 app.set('trust proxy', 1);
@@ -192,6 +195,27 @@ app.post('/tts', deadline(90000), identify, limited('tts'), async (req, res) => 
     if (err.code === 'tts_empty') return res.status(400).json({ error: err.message });
     if (err.code === 'tts_unconfigured') return res.status(503).json({ error: 'Read aloud is not set up on this server.' });
     return res.status(502).json({ error: 'Read aloud is unavailable right now. Try again shortly.' });
+  }
+});
+
+// Serves a validated picture by id. The upstream URL stays on the server and is fetched with the
+// same SSRF-safe downloader used during validation.
+app.get('/image/:id', identify, limited('image'), async (req, res) => {
+  if (!IMAGE_ID.test(req.params.id)) return res.status(404).json({ error: 'Picture not found.' });
+  try {
+    const record = await store.loadImage(req.params.id);
+    if (!record) return res.status(404).json({ error: 'Picture not found.' });
+    const picture = await fetchImage(record.upstream);
+    res.set({
+      'Content-Type': picture.contentType,
+      'Content-Length': String(picture.buffer.length),
+      'Cache-Control': 'public, max-age=604800, immutable',
+      'Content-Disposition': 'inline',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.send(picture.buffer);
+  } catch (err) {
+    return res.status(502).json({ error: 'The picture is unavailable right now.' });
   }
 });
 
