@@ -530,7 +530,7 @@ async function scoreEssay(payload, options = {}) {
   const traitFacts = { ...measured, part: input.part, track: input.track, answer: input.answer };
   const samples = Math.max(1, Number(options.samples || process.env.WJ_SAMPLES || 1));
   const runs = await Promise.all(Array.from({ length: samples }, () => runAgent(
-    prompts.examiner({ ...preContext, analysis }),
+    prompts.examiner({ ...preContext, analysis, anchors: options.anchors || '' }),
     config.model,
     (value) => normalizeExaminer(value, input.mode, traitFacts),
     () => fallbackExaminer(input),

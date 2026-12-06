@@ -26,7 +26,10 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [x] Multi-sample median (3 samples, temp 0.5) tried on ELLIPSE: Spearman 0.77 to 0.795, within run-to-run noise at 3x the calls. Not adopted (`WJ_SAMPLES` stays opt-in).
 - [x] Absolute calibration against ELLIPSE (CC BY 4.0, `node eval/ellipse.js`). Baseline: Spearman 0.74 to 0.77, QWK 0.33 to 0.40, grader about 1.1 lower than humans, top end compressed (human 4 and 5 both score about 2 to 2.6). Rubric differs from ELLIPSE's, so ranking is the transferable signal.
 - [x] ELLIPSE by exam (`node eval/ellipse.js --exam TOEFL|TOEIC|IELTS`, 54 essays each, stratified). TOEFL baseline Spearman 0.74 to 0.77. TOEIC Spearman 0.77, QWK 0.29, grader 1.31 low, top separation 1.15. IELTS Spearman 0.84, QWK 0.54, but its band scale is 0 to 9, not 1 to 5, so its offset, fit and per-level numbers are not comparable and are not claimed.
-- [ ] Calibration anchors per band (few-shot) if the ladder shows compression.
+- [x] Calibration anchors per band (few-shot), tested as an opt-in benchmark flag (`node eval/ellipse.js --exam <EXAM> --anchors 1`). One human-rated exemplar per level 2 to 5, from essays outside the 54-essay sample. Result, same sample, unanchored vs anchored:
+  - TOEFL: Spearman 0.79 to 0.77, QWK 0.40 to 0.44, meanSigned -1.11 to -0.94, fitMae 0.56 to 0.60, top separation 1.45 to 1.37. Mixed; no clear gain.
+  - TOEIC: Spearman 0.77 to 0.81, QWK 0.29 to 0.37, meanSigned -1.31 to -1.17, fitMae 0.52 to 0.50, top separation 1.15 to 1.35. Better on most measures, but n=54 and the exemplars come from the same corpus, so this is suggestive only.
+  - Decision: not wired into production. The offset of about 1 point remains, so the gap is not a prompt-anchoring problem alone. Next step is a larger held-out sample before any change ships.
 - [x] Evidence fidelity: raw verbatim rate 0.37, now 0.99 after one prompt line. The validator also snaps near misses to the real sentence and drops invented quotes.
 - [ ] Reduce evaluation latency (about 90 s). Run examiner first, stream the score, then fill coaching sections.
 

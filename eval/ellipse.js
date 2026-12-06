@@ -107,11 +107,23 @@ async function main() {
     IELTS: { mode: 'IELTS', track: 'academic', part: '2', targetScore: '7.0', lead: 'Write an essay responding to the prompt.' },
   };
   const exam = EXAMS[String(arg('exam', 'TOEFL')).toUpperCase()] || EXAMS.TOEFL;
+  // Optional anchors: one human-rated exemplar per level 2 to 5, drawn from essays NOT in the sample,
+  // so the anchored run is measured on the same held-out essays as the unanchored run.
+  let anchors = '';
+  if (arg('anchors', '0') === '1') {
+    const used = new Set(sample.map((row) => row.text_id_kaggle));
+    const words = (row) => row.full_text.trim().split(/\s+/).length;
+    const spare = rows.filter((row) => !used.has(row.text_id_kaggle) && words(row) >= 150 && words(row) <= 350);
+    anchors = [2, 3, 4, 5].map((level) => {
+      const list = spare.filter((row) => Number(row.Overall) === level);
+      return list.length ? list[Math.floor(rand() * list.length)] : null;
+    }).filter(Boolean).map((row) => `Human score ${Number(row.Overall)} of 5: "${row.full_text.trim().split(/\s+/).slice(0, 180).join(' ')}"`).join('\n');
+  }
   const raw = await pool(sample.map((row) => () => scoreEssay({
     mode: exam.mode, track: exam.track, part: exam.part, targetScore: exam.targetScore,
     question: `${exam.lead} Prompt given to the writer: ${String(row.prompt || '').slice(0, 600)}`,
     answer: row.full_text,
-  })), Number(arg('concurrency', 5)));
+  }, { anchors })), Number(arg('concurrency', 5)));
 
   const pairs = sample.map((row, index) => ({ id: row.text_id_kaggle, human: Number(row.Overall), model: raw[index]?.score, words: row.num_words, ok: raw[index]?.ok !== false && raw[index]?.score != null })).filter((pair) => pair.ok);
   const human = pairs.map((pair) => pair.human);
@@ -128,6 +140,8 @@ async function main() {
   const low = pairs.filter((pair) => pair.human <= 3).map((pair) => pair.model);
   const summary = {
     at: new Date().toISOString(),
+    exam: String(arg('exam', 'TOEFL')).toUpperCase(),
+    anchored: Boolean(anchors),
     n: pairs.length,
     fitMae: Number(fitMae.toFixed(3)),
     topSeparation: top.length && low.length ? Number((meanOf(top) - meanOf(low)).toFixed(2)) : null,

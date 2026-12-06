@@ -108,6 +108,10 @@ function inputAnalyzer(input) {
 
 function examiner(input) {
   const copy = modeCopy(input);
+  // Optional human-rated exemplars (benchmark only). They set the level; they are never quoted.
+  const anchorLine = input.anchors
+    ? ` Calibration examples, each scored by human raters on the scale shown. Use them to set the level only. Quote the student's answer, never these examples:\n${input.anchors}`
+    : '';
   const config = getExamConfig(input.mode);
   const task = getTaskConfig(input.mode, input.part, input.track);
   const traits = getTraits(input.mode, input.part, input.track);
@@ -122,7 +126,7 @@ function examiner(input) {
   const scaleLine = traits.map((trait) => `${trait.key} is an integer from 0 to ${trait.max}.`).join(' ');
   return {
     name: `${config.label} Examiner Agent`,
-    system: `${copy.examiner} Quote the student before you score: for every criterion, copy one or two exact phrases of 4 to 20 words from the student's answer into evidence, character for character, never paraphrased. Obey the length verdict. Never invent a different word count. ${rubricCard(input)} ${scaleLine} ${task.scoring === 'band' ? 'Each criterion is a whole band.' : ''} ${jsonRule}`,
+    system: `${copy.examiner} Quote the student before you score: for every criterion, copy one or two exact phrases of 4 to 20 words from the student's answer into evidence, character for character, never paraphrased. Obey the length verdict. Never invent a different word count. ${rubricCard(input)} ${scaleLine} ${task.scoring === 'band' ? 'Each criterion is a whole band.' : ''}${anchorLine} ${jsonRule}`,
     user: `${commonContext(input)}\n\nReturn JSON: ${JSON.stringify({ criteria: criteriaShape })}`,
   };
 }
