@@ -151,7 +151,7 @@ const Report = forwardRef(function Report({ report, onPdf, exporting, target }, 
       ) : null}
 
       {report.correction ? (
-        <Section id="corrected" title="Corrected draft">
+        <Section id="corrected" title="Corrected answer">
           <div className="draft" id="correction-output" dangerouslySetInnerHTML={{ __html: renderCorrectedDraft(report.correction) }} />
           {arr(report.correctionNotes).length ? <ul className="soft" id="correction-notes-output">{report.correctionNotes.map((note, index) => <li key={index}>{note}</li>)}</ul> : null}
         </Section>

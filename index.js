@@ -204,7 +204,7 @@ app.delete('/memory', identify, async (req, res) => {
 
 if (require.main === module) {
   app.listen(PORT, () => {
-    console.log(`Writing Journey listening on port ${PORT}`);
+    console.log(`Writer listening on port ${PORT}`);
   });
 }
 

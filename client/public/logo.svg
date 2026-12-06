@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="logo-title">
-  <title id="logo-title">Writing Journey</title>
+  <title id="logo-title">Writer</title>
   <style>
     .mark-ink { fill: #161815; }
     .mark-accent { fill: #8a5a00; }
@@ -8,6 +8,6 @@
       .mark-accent { fill: #f2b84b; }
     }
   </style>
-  <path class="mark-ink" fill-rule="evenodd" d="M16 6H48V34L32 58L16 34Z M30.5 26H33.5V46H30.5Z"/>
+  <path class="mark-ink" fill-rule="evenodd" d="M32 57C28 42 24 30 12 20L12 13C12 10 14 8 17 8L47 8C50 8 52 10 52 13L52 20C40 30 36 42 32 57Z M30.5 17H33.5V54H30.5Z"/>
   <circle class="mark-accent" cx="32" cy="17" r="3.5"/>
 </svg>
