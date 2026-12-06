@@ -69,7 +69,7 @@ Each item ran in its own worktree branch; the lead merged, rebuilt `client/dist`
 - Picture-first redesign: the validator accepts any clear, safe, real everyday photo and derives the scene and the two key words from it; the item text is rebuilt from that. Live hit rate 95% (19 of 20 scenes, four runs), against 55 to 70% when the picture had to match a generated scene. Hit rate is noisy: the same configuration measured 55 to 85% across runs, so differences under about 15 points are not evidence.
 - Rejected: a two-check validator (scene match, then key-word fit). Hit rate fell to 40 to 45% and its precision labels were made by the same model family.
 - Quality sample, 12 live items viewed by eye: 12 of 12 pictures match their description and key words. Weak spots: 4 of 12 are very dark or black and white (bicycle shop, bus shelter at night, subway platform, chestnut seller). One photo appeared twice in a burst of 12 parallel requests; fixed with a recent-picture ring (`avoid`, last 14 pictures).
-- Open: reject very dark or monochrome photos (needs its own benchmark because hit rate noise is large). Add the Pixabay keys to Vercel production, otherwise production uses Openverse and Wikimedia only.
+- Open: reject very dark or monochrome photos (needs its own benchmark because hit rate noise is large). Pixabay keys 1 to 6 are on Vercel production and each returns 200 from Pixabay. Keys 7 to 9 are blank in the local `.env`, so they are not on Vercel yet. After the redeploy, production serves Pixabay pictures alongside Openverse and Wikimedia (live check: 5 of 12 parallel requests from Pixabay, 12 of 12 found, 12 distinct photos).
 
 ## Evidence base
 
