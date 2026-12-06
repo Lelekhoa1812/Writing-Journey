@@ -266,6 +266,15 @@ test('validation accepts only a fully passing verdict and reports blocked conten
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ collage: true })), kw).accept, false);
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ distressing: true })), kw).accept, false);
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ alt: 'x' })), kw).accept, false);
+  // Dark and black-and-white photos are hard rejections: a learner cannot see the scene in them.
+  const dark = images.normaliseValidation(JSON.parse(acceptJson({ dark: true })), kw);
+  assert.equal(dark.accept, false);
+  assert.ok(dark.failed.includes('hard:dark'));
+  assert.ok(dark.issues.includes('too dark to see the scene'));
+  const mono = images.normaliseValidation(JSON.parse(acceptJson({ monochrome: true })), kw);
+  assert.equal(mono.accept, false);
+  assert.ok(mono.issues.includes('black and white'));
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ dark: false, monochrome: false })), kw).accept, true);
   assert.equal(images.normaliseValidation(null, kw).accept, false, 'unparsable verdict is a rejection');
 });
 

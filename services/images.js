@@ -607,7 +607,7 @@ function buildValidatorPrompt({ scene, keywords }) {
   return {
     name: 'Picture Validator Agent',
     system: `You check one photograph for a TOEIC Writing practice item: "Write ONE sentence that is based on the picture", using two given words. Look only at the image. Describe what is visible, not what the item text says. Blocking problems are: a watermark, a readable logo or brand, prominent text, a collage, a screenshot or diagram, a drawing or render, or distress. Extra people, objects or background details are NOT problems, and a scene detail that is not visible is not a reason to reject when the setting and main activity match. ${JSON_RULE}`,
-    user: `Search scene (a loose guide only): ${scene}\n\nThe item will be rebuilt around whatever the picture really shows, so judge the picture itself. Return JSON: {"fits": true or false (clear, realistic, suitable for describing), "quality": 1 to 5, "issues": ["short problem", ...], "alt": "one sentence of alt text describing only what is visible", "description": "25 to 50 words describing the picture: who is where, what they are doing, objects visible", "sceneMatch": true if the picture shows broadly the same kind of everyday setting or activity as the search scene (it need not match every detail), "suggestedKeywords": ["word or phrase 1", "word or phrase 2"] (two different kinds, for example a noun phrase and a verb or conjunction, both visible in or natural for this picture, 1 to 3 words each), "keywords": [{"word": "${keywords[0]}", "sensible": true if a learner can naturally use it in a sentence about this picture}, {"word": "${keywords[1]}", "sensible": ...}], "people": number of people visible, "watermark": true if a watermark is visible, "logo": true if a logo or brand is prominent, "readableText": true if readable text is prominent, "collage": true if several photos are combined, "screenshot": true if it is a screenshot or a diagram, "illustration": true if it is a drawing, cartoon or render, "distressing": true if it shows violence, injury or distress}`,
+    user: `Search scene (a loose guide only): ${scene}\n\nThe item will be rebuilt around whatever the picture really shows, so judge the picture itself. Return JSON: {"fits": true or false (clear, realistic, suitable for describing), "quality": 1 to 5, "issues": ["short problem", ...], "alt": "one sentence of alt text describing only what is visible", "description": "25 to 50 words describing the picture: who is where, what they are doing, objects visible", "sceneMatch": true if the picture shows broadly the same kind of everyday setting or activity as the search scene (it need not match every detail), "suggestedKeywords": ["word or phrase 1", "word or phrase 2"] (two different kinds, for example a noun phrase and a verb or conjunction, both visible in or natural for this picture, 1 to 3 words each), "keywords": [{"word": "${keywords[0]}", "sensible": true if a learner can naturally use it in a sentence about this picture}, {"word": "${keywords[1]}", "sensible": ...}], "people": number of people visible, "watermark": true if a watermark is visible, "logo": true if a logo or brand is prominent, "readableText": true if readable text is prominent, "collage": true if several photos are combined, "screenshot": true if it is a screenshot or a diagram, "illustration": true if it is a drawing, cartoon or render, "distressing": true if it shows violence, injury or distress, "dark": true if the photo is mostly dark or underexposed so the scene is hard to see at a glance, "monochrome": true if the photo is black and white or nearly grayscale}`,
   };
 }
 
@@ -616,6 +616,11 @@ function clampText(value, max) {
 }
 
 // A candidate is accepted only when every check passes. Anything unparsable counts as a rejection.
+// Any of these makes a picture unusable for a learner. dark and monochrome were added after a live sample showed
+// dark and black-and-white photos passing; they are hard rejections, so such a photo never reaches the learner.
+const HARD_FLAGS = ['watermark', 'logo', 'readableText', 'collage', 'screenshot', 'illustration', 'distressing', 'dark', 'monochrome'];
+const FLAG_LABELS = { dark: 'too dark to see the scene', monochrome: 'black and white' };
+
 function normaliseValidation(raw, keywords = []) {
   const data = raw && typeof raw === 'object' ? raw : {};
   const quality = Math.max(0, Math.min(5, Math.round(Number(data.quality)) || 0));
@@ -623,8 +628,8 @@ function normaliseValidation(raw, keywords = []) {
   const keywordOk = keywords.length === 2 && keywords.every((word) => list.some((item) => squash(item?.word) === squash(word) && item?.sensible === true));
   const alt = clampText(data.alt, 180);
   // Hard rejections: content that makes the picture unusable or unsafe for a learner. Never softened.
-  const blocked = ['watermark', 'logo', 'readableText', 'collage', 'screenshot', 'illustration', 'distressing'].filter((flag) => data[flag] === true);
-  const issues = [...(Array.isArray(data.issues) ? data.issues : []).map((item) => clampText(item, 120)).filter(Boolean), ...blocked.map((flag) => `${flag} visible`)].slice(0, 6);
+  const blocked = HARD_FLAGS.filter((flag) => data[flag] === true);
+  const issues = [...(Array.isArray(data.issues) ? data.issues : []).map((item) => clampText(item, 120)).filter(Boolean), ...blocked.map((flag) => FLAG_LABELS[flag] || `${flag} visible`)].slice(0, 6);
   // Soft preferences: a clear, on-scene photo may pass with a weaker keyword match or a quality of 3.
   const sceneOk = data.sceneMatch === true;
   const qualityOk = quality >= 3 && (data.fits === true || quality >= 4);
