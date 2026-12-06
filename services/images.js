@@ -16,6 +16,7 @@
 
 const crypto = require('crypto');
 const dns = require('dns');
+const { loadPixabayKeys, redact: redactText, sharedPixabayPool } = require('./pixabayPool');
 const https = require('https');
 const net = require('net');
 const { runJsonAgent } = require('./azureClient');
@@ -31,7 +32,8 @@ const MIN_LONG_SIDE = 800;
 const MIN_RATIO = 1 / 1.2; // portrait at most 1:1.2
 const MAX_RATIO = 2.2; // landscape at most 2.2:1
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const ALLOWED_LICENCE_CLASSES = new Set(['CC0', 'PDM', 'BY', 'BY-SA', 'DDG-CC']);
+// PEXELS and PIXABAY come only from the keyed providers above, which run only when their key is set.
+const ALLOWED_LICENCE_CLASSES = new Set(['CC0', 'PDM', 'BY', 'BY-SA', 'DDG-CC', 'PEXELS', 'PIXABAY']);
 const DENY_HOSTS = ['shutterstock.com', 'gettyimages.com', 'alamy.com', 'istockphoto.com', 'dreamstime.com', 'depositphotos.com', 'adobestock.com', 'stock.adobe.com', '123rf.com'];
 const DDG_FILTER = 'license:ModifyCommercially';
 const IMAGE_MODES = new Set(['TOEIC:picture']);
@@ -159,6 +161,7 @@ function parseOpenverse(json) {
     return {
       url: row.url,
       thumbUrl: row.thumbnail || '',
+      filesize: Number(row.filesize) || 0,
       width: Number(row.width) || 0,
       height: Number(row.height) || 0,
       title: stripHtml(row.title),
@@ -219,18 +222,30 @@ function parseDuckDuckGo(rows, filtered) {
 // ── Search providers (network; http is injectable for tests) ────────────────
 
 const defaultHttp = {
+  // Returns the status and headers without throwing, so the Pixabay pool can read rate limits.
+  async getResponse(url, headers = {}) {
+    const response = await fetch(url, {
+      headers: { 'User-Agent': UA, ...headers },
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+    });
+    return { status: response.status, headers: response.headers, text: response.ok ? await response.text() : '' };
+  },
   async getText(url, headers = {}) {
     const response = await fetch(url, {
       headers: { 'User-Agent': UA, ...headers },
       signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
     });
-    if (!response.ok) throw Object.assign(new Error(`http_${response.status}`), { status: response.status });
+    if (!response.ok) {
+      const retryAfter = Number(response.headers.get('retry-after')) || 0; // seconds, when the provider sends them
+      throw Object.assign(new Error(`http_${response.status}`), { status: response.status, retryAfter });
+    }
     return response.text();
   },
 };
 
 async function searchOpenverse(query, { http = defaultHttp } = {}) {
-  const params = new URLSearchParams({ q: query, license_type: 'commercial,modification', page_size: '20', mature: 'false' });
+  // category=photograph drops illustrations and digitised art, which the validator rejects anyway.
+  const params = new URLSearchParams({ q: query, license_type: 'commercial,modification', category: 'photograph', page_size: '20', mature: 'false' });
   const text = await http.getText(`https://api.openverse.org/v1/images/?${params}`, { Accept: 'application/json' });
   return parseOpenverse(JSON.parse(text));
 }
@@ -276,11 +291,110 @@ async function searchDuckDuckGo(query, { http = defaultHttp } = {}) {
   return parseDuckDuckGo(rows, filtered);
 }
 
+// ── Optional keyed providers (off unless the key variable is set) ───────────
+// Pexels: https://www.pexels.com/api/documentation/ (Pexels licence, free commercial use, no attribution
+// required; the API guidelines ask for a prominent link to Pexels, which the attribution line gives).
+// Pixabay: https://pixabay.com/api/docs/ (Pixabay Content License, free commercial use, attribution not
+// required). Pixabay's terms ask for images to be downloaded to your own server, not hotlinked, and this
+// service streams the picture from upstream at /image/:id. Do not enable PIXABAY_API_KEY until that is resolved.
+
+const PEXELS_LICENCE_URL = 'https://www.pexels.com/license/';
+const PIXABAY_LICENCE_URL = 'https://pixabay.com/service/license-summary/';
+
+function parsePexels(json) {
+  const photos = Array.isArray(json?.photos) ? json.photos : [];
+  return photos.map((photo) => {
+    const src = photo?.src || {};
+    // The served file is the 940 px rendition, not the original, so it stays inside the serving cap.
+    if (!/^https:\/\//.test(String(src.large2x || ''))) return null;
+    return {
+      url: src.large2x,
+      thumbUrl: src.large2x,
+      width: Number(photo.width) || 0,
+      height: Number(photo.height) || 0,
+      title: stripHtml(photo.alt),
+      creator: stripHtml(photo.photographer),
+      licence: 'Pexels licence',
+      licenceUrl: PEXELS_LICENCE_URL,
+      licenceClass: 'PEXELS',
+      licenceVerified: true,
+      sourceUrl: /^https:\/\//.test(String(photo.url || '')) ? photo.url : '',
+      provider: 'Pexels',
+    };
+  }).filter(Boolean);
+}
+
+function parsePixabay(json) {
+  const hits = Array.isArray(json?.hits) ? json.hits : [];
+  return hits.map((hit) => {
+    if (!/^https:\/\//.test(String(hit.largeImageURL || ''))) return null;
+    return {
+      url: hit.largeImageURL,
+      thumbUrl: hit.webformatURL || '',
+      width: Number(hit.imageWidth) || 0,
+      height: Number(hit.imageHeight) || 0,
+      title: stripHtml(hit.tags),
+      creator: stripHtml(hit.user),
+      licence: 'Pixabay Content Licence',
+      licenceUrl: PIXABAY_LICENCE_URL,
+      licenceClass: 'PIXABAY',
+      licenceVerified: true,
+      sourceUrl: /^https:\/\//.test(String(hit.pageURL || '')) ? hit.pageURL : '',
+      provider: 'Pixabay',
+    };
+  }).filter(Boolean);
+}
+
+// The key goes in a header (Pexels) or the query string (Pixabay, its documented method). It is never logged.
+async function searchPexels(query, { http = defaultHttp, env = process.env } = {}) {
+  const key = env.PEXELS_API_KEY;
+  if (!key) return [];
+  const params = new URLSearchParams({ query, per_page: '20' });
+  const text = await http.getText(`https://api.pexels.com/v1/search?${params}`, { Accept: 'application/json', Authorization: key });
+  return parsePexels(JSON.parse(text));
+}
+
+// Round-robin over the Pixabay keys. A key that answers 429, or whose window is spent, is cooled and the
+// next key is tried, up to three keys per search. Keys are redacted from any error text.
+async function searchPixabay(query, { http = defaultHttp, env = process.env, pool = sharedPixabayPool(env) } = {}) {
+  if (!pool) return [];
+  const order = pool.order();
+  if (!order.length) throw Object.assign(new Error('keys_cooling'), { code: 'keys_cooling' });
+  for (const index of order.slice(0, 3)) {
+    const key = pool.take(index);
+    const params = new URLSearchParams({ key, q: query.slice(0, 100), image_type: 'photo', safesearch: 'true', per_page: '20', min_width: '800', min_height: '600' });
+    let res;
+    try {
+      res = await http.getResponse(`https://pixabay.com/api/?${params}`, { Accept: 'application/json' });
+    } catch (error) {
+      throw Object.assign(new Error(redactText(error.message, pool.keys)), { code: 'network' });
+    }
+    pool.observe(index, res);
+    if (res.status === 429) continue;
+    if (res.status !== 200) throw Object.assign(new Error(`http_${res.status}`), { code: `http_${res.status}`, status: res.status });
+    return parsePixabay(JSON.parse(res.text));
+  }
+  throw Object.assign(new Error('http_429'), { code: 'http_429', status: 429 });
+}
+
 const PROVIDERS = [
   { name: 'Openverse', search: searchOpenverse },
   { name: 'Wikimedia Commons', search: searchCommons },
   { name: 'DuckDuckGo', search: searchDuckDuckGo },
 ];
+
+// The keyed providers join the list only when their variable is set. Keyed results rank before DuckDuckGo.
+function activeProviders(env = process.env) {
+  const list = [PROVIDERS[0], PROVIDERS[1]];
+  if (env.PEXELS_API_KEY) list.push({ name: 'Pexels', search: searchPexels });
+  if (loadPixabayKeys(env).length) list.push({ name: 'Pixabay', search: searchPixabay });
+  // Pixabay ranks first when keys are present, because it measured best (see README). WJ_PIXABAY_FIRST=0 restores the old order.
+  if (env.WJ_PIXABAY_FIRST !== '0' && loadPixabayKeys(env).length) {
+    const pixabay = list.pop();
+    list.unshift(pixabay);
+  }
+  return [...list, PROVIDERS[2]];
+}
 
 // ── Network safety: https only, public addresses only, capped redirects, size and type caps ──
 
@@ -346,7 +460,9 @@ function safeLookup(hostname, options, callback) {
   });
 }
 
-function httpsGet(url, { timeoutMs, maxBytes }) {
+// Openverse thumbnail URLs answer HTTP 406 ("Could not satisfy the request Accept header") to
+// Accept: image/*, so previews ask for */*. The content type and magic bytes are still checked.
+function httpsGet(url, { timeoutMs, maxBytes, accept = 'image/jpeg,image/png,image/webp' }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const done = (fn, value) => {
@@ -357,7 +473,7 @@ function httpsGet(url, { timeoutMs, maxBytes }) {
     };
     const req = https.request(url, {
       method: 'GET',
-      headers: { 'User-Agent': UA, Accept: 'image/jpeg,image/png,image/webp' },
+      headers: { 'User-Agent': UA, Accept: accept },
       lookup: safeLookup,
     }, (res) => {
       const status = res.statusCode || 0;
@@ -397,11 +513,11 @@ function sniffMatches(type, buffer) {
   return false;
 }
 
-async function fetchImage(rawUrl, { transport = httpsGet, timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_BYTES } = {}) {
+async function fetchImage(rawUrl, { transport = httpsGet, timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_BYTES, accept } = {}) {
   let current = rawUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const url = parsePublicHttpsUrl(current); // every hop, including redirects, is checked before any request
-    const res = await transport(url.href, { timeoutMs, maxBytes });
+    const res = await transport(url.href, { timeoutMs, maxBytes, accept });
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers?.location;
       if (!location) throw fail('bad_redirect');
@@ -481,8 +597,8 @@ const squash = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/
 function buildValidatorPrompt({ scene, keywords }) {
   return {
     name: 'Picture Validator Agent',
-    system: `You check one photograph for a TOEIC Writing practice item: "Write ONE sentence that is based on the picture", using two given words. Look only at the image. Describe what is visible, not what the item text says. Be strict about quality. ${JSON_RULE}`,
-    user: `The item's scene: ${scene}\nKey words: ${keywords[0]} / ${keywords[1]}\n\nReturn JSON: {"fits": true or false (clear, realistic, suitable for describing), "quality": 1 to 5, "issues": ["short problem", ...], "alt": "one sentence of alt text describing only what is visible", "description": "25 to 50 words describing the picture", "sceneMatch": true if the picture shows the scene, "keywords": [{"word": "${keywords[0]}", "sensible": true if a learner can naturally use it in a sentence about this picture}, {"word": "${keywords[1]}", "sensible": ...}], "people": number of people visible, "watermark": true if a watermark is visible, "logo": true if a logo or brand is prominent, "readableText": true if readable text is prominent, "collage": true if several photos are combined, "screenshot": true if it is a screenshot or a diagram, "illustration": true if it is a drawing, cartoon or render, "distressing": true if it shows violence, injury or distress}`,
+    system: `You check one photograph for a TOEIC Writing practice item: "Write ONE sentence that is based on the picture", using two given words. Look only at the image. Describe what is visible, not what the item text says. Blocking problems are: a watermark, a readable logo or brand, prominent text, a collage, a screenshot or diagram, a drawing or render, or distress. Extra people, objects or background details are NOT problems, and a scene detail that is not visible is not a reason to reject when the setting and main activity match. ${JSON_RULE}`,
+    user: `The item's scene: ${scene}\nKey words: ${keywords[0]} / ${keywords[1]}\n\nReturn JSON: {"fits": true or false (clear, realistic, suitable for describing), "quality": 1 to 5, "issues": ["short problem", ...], "alt": "one sentence of alt text describing only what is visible", "description": "25 to 50 words describing the picture", "sceneMatch": true if the picture shows the scene's setting and main activity, "keywords": [{"word": "${keywords[0]}", "sensible": true if a learner can naturally use it in a sentence about this picture}, {"word": "${keywords[1]}", "sensible": ...}], "people": number of people visible, "watermark": true if a watermark is visible, "logo": true if a logo or brand is prominent, "readableText": true if readable text is prominent, "collage": true if several photos are combined, "screenshot": true if it is a screenshot or a diagram, "illustration": true if it is a drawing, cartoon or render, "distressing": true if it shows violence, injury or distress}`,
   };
 }
 
@@ -497,11 +613,25 @@ function normaliseValidation(raw, keywords = []) {
   const list = Array.isArray(data.keywords) ? data.keywords : [];
   const keywordOk = keywords.length === 2 && keywords.every((word) => list.some((item) => squash(item?.word) === squash(word) && item?.sensible === true));
   const alt = clampText(data.alt, 180);
-  const blocked = ['watermark', 'logo', 'collage', 'screenshot', 'illustration', 'distressing'].filter((flag) => data[flag] === true);
+  // Hard rejections: content that makes the picture unusable or unsafe for a learner. Never softened.
+  const blocked = ['watermark', 'logo', 'readableText', 'collage', 'screenshot', 'illustration', 'distressing'].filter((flag) => data[flag] === true);
   const issues = [...(Array.isArray(data.issues) ? data.issues : []).map((item) => clampText(item, 120)).filter(Boolean), ...blocked.map((flag) => `${flag} visible`)].slice(0, 6);
-  const accept = data.fits === true && quality >= 4 && data.sceneMatch === true && keywordOk && blocked.length === 0 && alt.length >= 10;
+  // Soft preferences: a clear, on-scene photo may pass with a weaker keyword match or a quality of 3.
+  const sceneOk = data.sceneMatch === true;
+  const qualityOk = quality >= 3 && (data.fits === true || quality >= 4);
+  const keywordsOk = keywordOk || quality >= 4;
+  const accept = blocked.length === 0 && sceneOk && qualityOk && keywordsOk && alt.length >= 10;
+  // Failed checks, one code each, so the trial can count rejections by reason.
+  const failed = [
+    ...blocked.map((flag) => `hard:${flag}`),
+    ...(sceneOk ? [] : ['scene:mismatch']),
+    ...(qualityOk ? [] : ['quality:low']),
+    ...(keywordsOk ? [] : ['keyword:not_sensible']),
+    ...(alt.length >= 10 ? [] : ['alt:short']),
+  ];
   return {
     accept,
+    failed: accept ? [] : failed,
     fits: data.fits === true,
     quality,
     issues,
@@ -525,6 +655,8 @@ function eligible(candidate) {
   if (isDeniedHost(hostOf(candidate.url)) || isDeniedHost(hostOf(candidate.sourceUrl))) return false;
   if (!licenceAllowed(candidate)) return false;
   if (candidate.width && candidate.height && !sizeOk(candidate.width, candidate.height)) return false;
+  // A file the provider says is larger than the serving cap would fail at /image/:id, so it is skipped before any download.
+  if (candidate.filesize && candidate.filesize > MAX_BYTES) return false;
   return true;
 }
 
@@ -543,20 +675,39 @@ function publicImage(record) {
   };
 }
 
+// The vision check sees a small preview when the provider has one (an Openverse thumbnail), so it
+// downloads less and is faster. The full file is still fetched, in parallel, and must pass the same
+// safety and size checks, because that is the file the learner receives at /image/:id.
+// A host that answers 429 is left alone for a minute, so the other candidates from it are not fetched into the same limit.
+const HOST_COOLDOWN_MS = 60000;
+
+function coolingDown(ctx, url) {
+  return (ctx.cooldown?.get(hostOf(url)) || 0) > Date.now();
+}
+
 async function checkCandidate(candidate, ctx) {
   const started = Date.now();
-  const event = (stage, ok, reason) => ctx.onEvent({ stage, ok, reason, provider: candidate.provider, query: ctx.query, title: candidate.title, ms: Date.now() - started });
+  // code is a stable machine-readable rejection reason (for example fetch:http_429), used by the trial summary.
+  const event = (stage, ok, reason, code = '') => ctx.onEvent({ stage, ok, reason, code, provider: candidate.provider, query: ctx.query, title: candidate.title, ms: Date.now() - started });
+  const previewUrl = candidate.thumbUrl && candidate.thumbUrl !== candidate.url ? candidate.thumbUrl : '';
+  if (coolingDown(ctx, candidate.url) || (previewUrl && coolingDown(ctx, previewUrl))) {
+    event('fetch', false, 'host cooling down', 'fetch:cooldown');
+    return { reason: `${candidate.provider}: host cooling down`, code: 'fetch:cooldown' };
+  }
+  const fullPromise = fetchImage(candidate.url, { transport: ctx.transport }).then((value) => ({ value }), (error) => ({ error }));
   let fetched;
   try {
-    fetched = await fetchImage(candidate.url, { transport: ctx.transport });
+    fetched = previewUrl ? await fetchImage(previewUrl, { transport: ctx.transport, accept: '*/*' }) : await fullPromise.then((result) => { if (result.error) throw result.error; return result.value; });
   } catch (error) {
-    event('fetch', false, error.code || error.message);
-    return { reason: `${candidate.provider}: fetch ${error.code || 'failed'}` };
+    const code = `${previewUrl ? 'preview' : 'fetch'}:${error.code || 'failed'}`;
+    if (error.code === 'http_429') ctx.cooldown?.set(hostOf(previewUrl || candidate.url), Date.now() + HOST_COOLDOWN_MS);
+    event('fetch', false, error.code || error.message, code);
+    return { reason: `${candidate.provider}: fetch ${error.code || 'failed'}`, code };
   }
-  const info = imageInfo(fetched.buffer);
+  const info = previewUrl ? { width: candidate.width, height: candidate.height } : imageInfo(fetched.buffer);
   if (!info || !sizeOk(info.width, info.height)) {
-    event('fetch', false, 'size or format');
-    return { reason: `${candidate.provider}: size or format rejected` };
+    event('fetch', false, 'size or format', 'size:format');
+    return { reason: `${candidate.provider}: size or format rejected`, code: 'size:format' };
   }
   event('fetch', true, '');
   const dataUri = `data:${fetched.contentType};base64,${fetched.buffer.toString('base64')}`;
@@ -577,18 +728,36 @@ async function checkCandidate(candidate, ctx) {
     callModel: ctx.callModel,
   });
   if (!verdict.data) {
-    event('validate', false, 'validator unavailable');
-    return { reason: `${candidate.provider}: validator unavailable` };
+    event('validate', false, 'validator unavailable', 'validate:unavailable');
+    return { reason: `${candidate.provider}: validator unavailable`, code: 'validate:unavailable' };
   }
   if (!verdict.data.accept) {
-    event('validate', false, verdict.data.issues.join('; ') || 'not suitable');
-    return { reason: `${candidate.provider}: ${verdict.data.issues.join('; ') || 'not suitable'}` };
+    const codes = verdict.data.failed.length ? verdict.data.failed : ['validate:not_suitable'];
+    event('validate', false, verdict.data.issues.join('; ') || 'not suitable', codes.join(','));
+    return { reason: `${candidate.provider}: ${verdict.data.issues.join('; ') || 'not suitable'}`, code: codes[0] };
   }
   event('validate', true, '');
+  // The record points at the full file, never the preview, so /image/:id serves what was checked.
+  let full = fetched;
+  let fullInfo = info;
+  if (previewUrl) {
+    const result = await fullPromise;
+    if (result.error) {
+      const code = `full:${result.error.code || 'failed'}`;
+      event('fetch', false, result.error.code || result.error.message, code);
+      return { reason: `${candidate.provider}: full image ${result.error.code || 'failed'}`, code };
+    }
+    full = result.value;
+    fullInfo = imageInfo(full.buffer);
+    if (!fullInfo || !sizeOk(fullInfo.width, fullInfo.height)) {
+      event('fetch', false, 'size or format', 'size:format');
+      return { reason: `${candidate.provider}: size or format rejected`, code: 'size:format' };
+    }
+  }
   return {
     record: {
       id: store.newId(),
-      upstream: fetched.finalUrl,
+      upstream: full.finalUrl,
       alt: verdict.data.alt,
       description: verdict.data.description,
       creator: candidate.creator || '',
@@ -599,8 +768,8 @@ async function checkCandidate(candidate, ctx) {
       sourceUrl: candidate.sourceUrl || '',
       provider: candidate.provider,
       title: candidate.title || '',
-      width: info.width,
-      height: info.height,
+      width: fullInfo.width,
+      height: fullInfo.height,
       createdAt: new Date().toISOString(),
     },
   };
@@ -631,10 +800,22 @@ async function cachedCandidate(query) {
   };
 }
 
+// A provider that answers 429 is asked again once after its Retry-After (at most two seconds), so a
+// busy anonymous limit costs a short wait instead of the whole search.
+async function searchWithRetry(provider, query, http) {
+  try {
+    return await provider.search(query, { http });
+  } catch (error) {
+    if (error.status !== 429) throw error;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(Number(error.retryAfter) || 1, 2) * 1000));
+    return provider.search(query, { http });
+  }
+}
+
 async function runSearch(provider, query, ctx) {
   const started = Date.now();
   try {
-    const candidates = await provider.search(query, { http: ctx.http });
+    const candidates = await searchWithRetry(provider, query, ctx.http);
     ctx.onEvent({ stage: 'search', ok: true, provider: provider.name, query, count: candidates.length, ms: Date.now() - started });
     return candidates;
   } catch (error) {
@@ -644,13 +825,16 @@ async function runSearch(provider, query, ctx) {
 }
 
 // Finds a validated picture for an item. Returns { image, reason }. image is null when nothing passed.
+// A cached picture for each query is tried first. Then every query is searched at once on every
+// provider, and the candidates are validated in rank order (provider, then query, then smaller file)
+// a few at a time, until one passes or the budget runs out.
 async function findPictureImage(options = {}) {
   const now = options.now || Date.now;
   const started = now();
   const budgetMs = options.budgetMs || 75000;
   const maxValidate = options.maxValidate || 6;
   const parallel = Math.max(1, options.parallel || 2);
-  const providers = options.providers || PROVIDERS;
+  const providers = options.providers || activeProviders();
   const ctxBase = {
     client: options.client,
     model: options.model,
@@ -660,6 +844,7 @@ async function findPictureImage(options = {}) {
     scene: options.scene || '',
     keywords: options.keywords || [],
     onEvent: options.onEvent || (() => {}),
+    cooldown: new Map(),
   };
   const queries = expandQueries(cleanQueries(options.queries, options.scene));
   const tried = new Set();
@@ -667,49 +852,60 @@ async function findPictureImage(options = {}) {
   let validated = 0;
   const overBudget = () => now() - started > budgetMs;
 
+  // A cached picture for a query is validated first. The providers are searched only if it fails.
   for (const query of queries) {
     if (validated >= maxValidate || overBudget()) break;
-    // A cached picture for this query is validated first. The providers are searched only if it fails.
     const cached = await cachedCandidate(query).catch(() => null);
-    if (cached && !tried.has(String(cached.url))) {
-      tried.add(String(cached.url));
-      validated += 1;
-      const outcome = eligible(cached) ? await checkCandidate(cached, { ...ctxBase, query }) : { reason: 'cached picture no longer eligible' };
-      if (outcome.record) {
-        await store.saveImage(outcome.record);
-        await store.rememberImageQuery(queryKey(query), outcome.record.id);
-        return { image: publicImage(outcome.record), reason: '' };
-      }
-      reasons.push(outcome.reason);
+    if (!cached || tried.has(String(cached.url))) continue;
+    tried.add(String(cached.url));
+    validated += 1;
+    const outcome = eligible(cached) ? await checkCandidate(cached, { ...ctxBase, query }) : { reason: 'cached picture no longer eligible' };
+    if (outcome.record) {
+      await store.saveImage(outcome.record);
+      await store.rememberImageQuery(queryKey(query), outcome.record.id);
+      return { image: publicImage(outcome.record), reason: '' };
     }
-    if (validated >= maxValidate || overBudget()) break;
-    const searched = await Promise.all(providers.map((provider) => runSearch(provider, query, ctxBase)));
-    const pool = searched.flat();
-    const fresh = [];
-    pool.forEach((candidate) => {
-      const key = String(candidate.url || '');
-      if (!eligible(candidate) || tried.has(key)) return;
-      tried.add(key);
-      const sizeKey = `${candidate.width}x${candidate.height}:${String(candidate.title || '').toLowerCase()}`;
-      if (fresh.some((item) => `${item.width}x${item.height}:${String(item.title || '').toLowerCase()}` === sizeKey && item.width)) return;
-      fresh.push(candidate);
+    reasons.push(outcome.reason);
+  }
+  if (validated >= maxValidate || overBudget()) {
+    reasons.push('time budget used');
+    return { image: null, reason: reasons.slice(0, 4).join(' | ') };
+  }
+
+  // Every query goes to every provider at once. Results keep their rank: provider, query order, file size.
+  const searched = await Promise.all(queries.map((query) => Promise.all(providers.map((provider) => runSearch(provider, query, ctxBase)))));
+  const ranked = [];
+  searched.forEach((perQuery, queryIndex) => {
+    perQuery.forEach((candidates, providerIndex) => {
+      candidates.forEach((candidate) => ranked.push({ candidate, query: queries[queryIndex], providerIndex, queryIndex }));
     });
-    if (!fresh.length) {
-      reasons.push(`no eligible candidates for "${query}"`);
-      continue;
+  });
+  ranked.sort((a, b) => a.providerIndex - b.providerIndex || a.queryIndex - b.queryIndex || (a.candidate.filesize || Infinity) - (b.candidate.filesize || Infinity));
+  const fresh = [];
+  const eligibleQueries = new Set();
+  ranked.forEach(({ candidate, query }) => {
+    const key = String(candidate.url || '');
+    if (!eligible(candidate) || tried.has(key)) return;
+    tried.add(key);
+    eligibleQueries.add(query);
+    const sizeKey = `${candidate.width}x${candidate.height}:${String(candidate.title || '').toLowerCase()}`;
+    if (fresh.some((item) => item.candidate.width && `${item.candidate.width}x${item.candidate.height}:${String(item.candidate.title || '').toLowerCase()}` === sizeKey)) return;
+    fresh.push({ candidate, query });
+  });
+  queries.filter((query) => !eligibleQueries.has(query)).forEach((query) => reasons.push(`no eligible candidates for "${query}"`));
+
+  for (let index = 0; index < fresh.length && validated < maxValidate && !overBudget(); index += parallel) {
+    const batch = fresh.slice(index, index + Math.min(parallel, maxValidate - validated));
+    validated += batch.length;
+    const outcomes = await Promise.all(batch.map(({ candidate, query }) => checkCandidate(candidate, { ...ctxBase, query })));
+    const hitIndex = outcomes.findIndex((outcome) => outcome.record);
+    if (hitIndex >= 0) {
+      const hit = outcomes[hitIndex];
+      await store.saveImage(hit.record);
+      await store.rememberImageQuery(queryKey(batch[hitIndex].query), hit.record.id);
+      return { image: publicImage(hit.record), reason: '' };
     }
-    for (let index = 0; index < fresh.length && validated < maxValidate && !overBudget(); index += parallel) {
-      const batch = fresh.slice(index, index + Math.min(parallel, maxValidate - validated));
-      validated += batch.length;
-      const outcomes = await Promise.all(batch.map((candidate) => checkCandidate(candidate, { ...ctxBase, query })));
-      const hit = outcomes.find((outcome) => outcome.record);
-      if (hit) {
-        await store.saveImage(hit.record);
-        await store.rememberImageQuery(queryKey(query), hit.record.id);
-        return { image: publicImage(hit.record), reason: '' };
-      }
-      outcomes.forEach((outcome) => reasons.push(outcome.reason));
-    }
+    outcomes.forEach((outcome) => reasons.push(outcome.reason));
   }
   if (overBudget()) reasons.push('time budget used');
   return { image: null, reason: reasons.length ? reasons.slice(0, 4).join(' | ') : 'no candidate found' };
@@ -717,12 +913,18 @@ async function findPictureImage(options = {}) {
 
 module.exports = {
   CC0_URL,
+  buildValidatorPrompt,
   DDG_FILTER,
   expandQueries,
   DENY_HOSTS,
   MAX_BYTES,
   MIN_LONG_SIDE,
   PROVIDERS,
+  activeProviders,
+  parsePexels,
+  parsePixabay,
+  searchPexels,
+  searchPixabay,
   cleanQueries,
   commonsLicence,
   eligible,

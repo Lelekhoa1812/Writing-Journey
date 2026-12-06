@@ -97,6 +97,12 @@ Copy `.env.example` to `.env` for local work. `.env` is git-ignored. Never commi
 | `WJ_DEBUG` | When set, logs store errors. |
 | `WJ_IMAGES` | Set to `0` to skip the picture step for TOEIC picture items. |
 | `WJ_IMAGE_ALLOW_UNLICENSED` | Set to `1` to let an unfiltered DuckDuckGo result through when the filtered search finds nothing. Those results have an unknown licence. Default off. |
+| `WJ_IMAGE_BUDGET_MS` | Time limit for finding one picture, in milliseconds. Default 30000. |
+| `PEXELS_API_KEY` | Optional. Adds Pexels as a picture source (Pexels licence, free commercial use, no attribution required; the attribution line links to Pexels). Off when unset. |
+| `PIXABAY_API_KEY_1` to `PIXABAY_API_KEY_9` | Optional. Pixabay keys (Pixabay Content License). Requests rotate round-robin across the keys present, and a key that answers 429 or reports an empty rate-limit window is left alone until its reset (default 100 requests per 60 seconds per key). |
+| `PIXABAY_API_KEYS` | Optional. Comma-separated list of Pixabay keys, combined with the numbered slots above. |
+| `PIXABAY_API_KEY` | Optional. A single Pixabay key. Off when no Pixabay key variable is set. Pixabay's terms ask that images be downloaded to your own server rather than hotlinked; this service streams pictures from the source, so leave Pixabay off until that is resolved. |
+| `WJ_PIXABAY_FIRST` | Pixabay ranks ahead of Openverse and Wikimedia Commons when a Pixabay key is set (default). Set to `0` to restore the older order. |
 | `PORT` | HTTP port. Default 3000. |
 | `NODE_ENV` | `production` marks the learner cookie `Secure`. Vercel sets `VERCEL`, which does the same. |
 

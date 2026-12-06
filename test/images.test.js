@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const images = require('../services/images');
 const store = require('../services/store');
+const { PixabayPool, loadPixabayKeys, parseRateHeaders, redact } = require('../services/pixabayPool');
 
 // ── Fixtures built in code. No downloaded images are stored in the repo. ────
 
@@ -244,10 +245,18 @@ test('the aspect and size rule: long side 800 px or more, between 1:1.2 portrait
 test('validation accepts only a fully passing verdict and reports blocked content', () => {
   const kw = ['passport', 'while'];
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson()), kw).accept, true);
-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3 })), kw).accept, false);
-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ fits: false })), kw).accept, false);
+  // Soft checks: quality 3 passes when the photo fits, and a weak keyword match passes at quality 4 or more.
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3 })), kw).accept, true);
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 2 })), kw).accept, false);
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3, fits: false })), kw).accept, false);
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ fits: false })), kw).accept, true);
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ sceneMatch: false })), kw).accept, false);
-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw).accept, false);
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3, keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw).accept, false);
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 4, keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw).accept, true);
+  const weak = images.normaliseValidation(JSON.parse(acceptJson({ quality: 3, keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw);
+  assert.deepEqual(weak.failed, ['keyword:not_sensible']);
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ readableText: true })), kw).accept, false);
+  assert.ok(images.normaliseValidation(JSON.parse(acceptJson({ readableText: true })), kw).failed.includes('hard:readableText'));
   const watermarked = images.normaliseValidation(JSON.parse(acceptJson({ watermark: true })), kw);
   assert.equal(watermarked.accept, false);
   assert.ok(watermarked.issues.includes('watermark visible'));
@@ -367,7 +376,7 @@ test('at most six candidates are validated, and the rest are never downloaded', 
     keywords: ['harbour', 'while'],
     providers: [{ name: 'Fake', search: async () => pool }],
     transport: async (...args) => { downloads += 1; return serve('image/png', pngFixture(1200, 800))(...args); },
-    callModel: async () => { validations += 1; return acceptJson({ fits: false }); },
+    callModel: async () => { validations += 1; return acceptJson({ quality: 2, fits: false }); },
   });
   assert.equal(result.image, null);
   assert.equal(validations, 6);
@@ -386,11 +395,11 @@ test('a repeat query validates the cached picture first and skips the provider s
   });
   const first = await images.findPictureImage(options(async () => acceptJson()));
   assert.ok(first.image);
-  assert.equal(searches, 1);
+  const searchesAfterFirst = searches;
   const second = await images.findPictureImage(options(async () => acceptJson()));
   assert.ok(second.image);
   assert.notEqual(second.image.id, first.image.id);
-  assert.equal(searches, 1, 'the cached picture was enough, so no search ran');
+  assert.equal(searches, searchesAfterFirst, 'the cached picture was enough, so no search ran');
 });
 
 test('an unlicensed DuckDuckGo result is ignored unless WJ_IMAGE_ALLOW_UNLICENSED=1', async () => {
@@ -500,6 +509,288 @@ test('GET /image/:id refuses an upstream address that is not public, and never e
   const response = await fetch(`${base}/image/${id}`);
   assert.equal(response.status, 502);
   assert.doesNotMatch(await response.text(), /127\.0\.0\.1|secret/);
+});
+
+test('a candidate with a thumbnail is judged on the preview, and the record keeps the full file', async () => {
+  const seen = [];
+  const fetchedUrls = [];
+  const result = await images.findPictureImage({
+    queries: ['passenger handing passport at check-in counter'],
+    scene: 'Two people stand at an airport counter.',
+    keywords: ['passport', 'while'],
+    providers: [{ name: 'Fake', search: async () => [cand({ thumbUrl: 'https://thumbs.example.org/t.png', width: 1200, height: 800 })] }],
+    transport: async (url) => {
+      fetchedUrls.push(url);
+      return url.includes('thumbs.example.org') ? serve('image/png', pngFixture(640, 427))() : serve('image/png', pngFixture(1200, 800))();
+    },
+    callModel: async ({ images: sent }) => { seen.push(...sent); return acceptJson(); },
+  });
+  assert.ok(result.image, result.reason);
+  assert.equal(seen.length, 1);
+  assert.ok(fetchedUrls.includes('https://thumbs.example.org/t.png'));
+  assert.ok(fetchedUrls.includes('https://upload.example.org/a.png'));
+  const record = await store.loadImage(result.image.id);
+  assert.equal(record.upstream, 'https://upload.example.org/a.png');
+  assert.equal(record.width, 1200);
+});
+
+test('the preview download asks for image/* so Openverse thumbnails do not answer 406', async () => {
+  const accepts = {};
+  await images.findPictureImage({
+    queries: ['passenger handing passport at check-in counter'],
+    scene: 'Two people stand at an airport counter.',
+    keywords: ['passport', 'while'],
+    providers: [{ name: 'Fake', search: async () => [cand({ thumbUrl: 'https://thumbs.example.org/t.png', width: 1200, height: 800 })] }],
+    transport: async (url, opts) => {
+      accepts[url.includes('thumbs') ? 'preview' : 'full'] = opts.accept;
+      return url.includes('thumbs') ? serve('image/png', pngFixture(640, 427))() : serve('image/png', pngFixture(1200, 800))();
+    },
+    callModel: async () => acceptJson(),
+  });
+  assert.equal(accepts.preview, '*/*');
+  assert.equal(accepts.full, undefined);
+});
+
+test('a failed preview download rejects the candidate with a preview code and no vision call', async () => {
+  let validations = 0;
+  const result = await images.findPictureImage({
+    queries: ['harbour boats'],
+    scene: 'Boats.',
+    keywords: ['harbour', 'while'],
+    providers: [{ name: 'Fake', search: async () => [cand({ thumbUrl: 'https://thumbs.example.org/t.png', width: 1200, height: 800 })] }],
+    transport: async (url) => (url.includes('thumbs') ? serve('image/png', pngFixture(640, 427), 429)() : serve('image/png', pngFixture(1200, 800))()),
+    callModel: async () => { validations += 1; return acceptJson(); },
+  });
+  assert.equal(result.image, null);
+  assert.equal(validations, 0);
+});
+
+test('a full file that fails after a good preview verdict is not returned', async () => {
+  const result = await images.findPictureImage({
+    queries: ['harbour boats'],
+    scene: 'Boats.',
+    keywords: ['harbour', 'while'],
+    providers: [{ name: 'Fake', search: async () => [cand({ thumbUrl: 'https://thumbs.example.org/t.png', width: 1200, height: 800 })] }],
+    transport: async (url) => (url.includes('thumbs') ? serve('image/png', pngFixture(640, 427))() : serve('image/png', pngFixture(1200, 800), 500)()),
+    callModel: async () => acceptJson(),
+  });
+  assert.equal(result.image, null);
+  assert.match(result.reason, /full image/);
+});
+
+test('an Openverse file the provider reports as larger than the serving cap is skipped before download', () => {
+  assert.equal(images.eligible(cand({ filesize: images.MAX_BYTES + 1 })), false);
+  assert.equal(images.eligible(cand({ filesize: 1000 })), true);
+  assert.equal(images.parseOpenverse({ results: [{ url: 'https://img.example.org/a.jpg', license: 'cc0', filesize: '2048', width: 1200, height: 900 }] })[0].filesize, 2048);
+});
+
+test('Openverse search asks for photographs only', async () => {
+  let seenUrl = '';
+  await images.searchOpenverse('bakery counter', { http: { getText: async (url) => { seenUrl = url; return JSON.stringify({ results: [] }); } } });
+  const params = new URL(seenUrl).searchParams;
+  assert.equal(params.get('category'), 'photograph');
+  assert.equal(params.get('license_type'), 'commercial,modification');
+});
+
+test('a provider that answers 429 is asked once more after Retry-After, and a second 429 is recorded', async () => {
+  let calls = 0;
+  const http429 = Object.assign(new Error('http_429'), { status: 429, retryAfter: 0 });
+  const result = await images.findPictureImage({
+    queries: ['harbour boats'],
+    scene: 'Boats.',
+    keywords: ['harbour', 'while'],
+    providers: [{ name: 'Fake', search: async () => { calls += 1; if (calls === 1) throw http429; return [cand({ url: 'https://u.example.org/ok.png' })]; } }],
+    transport: serve('image/png', pngFixture(1200, 800)),
+    callModel: async () => acceptJson(),
+  });
+  assert.equal(calls, 2);
+  assert.ok(result.image, result.reason);
+});
+
+test('after a 429 from one image host, further candidates from that host are not fetched', async () => {
+  const downloads = [];
+  const pool = [
+    cand({ url: 'https://busy.example.org/1.png', title: 'One' }),
+    cand({ url: 'https://busy.example.org/2.png', title: 'Two' }),
+    cand({ url: 'https://calm.example.org/3.png', title: 'Three' }),
+  ];
+  const result = await images.findPictureImage({
+    queries: ['harbour boats'],
+    scene: 'Boats.',
+    keywords: ['harbour', 'while'],
+    parallel: 1,
+    providers: [{ name: 'Fake', search: async () => pool }],
+    transport: async (url) => {
+      downloads.push(url);
+      return url.includes('busy') ? serve('image/png', pngFixture(1200, 800), 429)() : serve('image/png', pngFixture(1200, 800))();
+    },
+    callModel: async () => acceptJson(),
+  });
+  assert.equal(downloads.filter((url) => url.includes('busy')).length, 1, 'the busy host is asked only once');
+  assert.ok(downloads.includes('https://calm.example.org/3.png'));
+  assert.ok(result.image, result.reason);
+});
+
+test('keyed providers join the list only when their key variable is set', () => {
+  const names = (env) => images.activeProviders(env).map((provider) => provider.name);
+  assert.deepEqual(names({}), ['Openverse', 'Wikimedia Commons', 'DuckDuckGo']);
+  assert.deepEqual(names({ PEXELS_API_KEY: 'test-key' }), ['Openverse', 'Wikimedia Commons', 'Pexels', 'DuckDuckGo']);
+  assert.deepEqual(names({ PIXABAY_API_KEY: 'test-key' }), ['Pixabay', 'Openverse', 'Wikimedia Commons', 'DuckDuckGo'], 'Pixabay first by default');
+  assert.deepEqual(names({ PIXABAY_API_KEY: 'test-key', WJ_PIXABAY_FIRST: '0' }), ['Openverse', 'Wikimedia Commons', 'Pixabay', 'DuckDuckGo']);
+  assert.deepEqual(names({ WJ_PIXABAY_FIRST: '0' }), ['Openverse', 'Wikimedia Commons', 'DuckDuckGo'], 'no key, no change');
+});
+
+test('Pexels search sends the key only as the Authorization header and parses a Pexels licence record', async () => {
+  let seen = null;
+  const http = { getText: async (url, headers) => { seen = { url, headers }; return JSON.stringify({ photos: [{ width: 4000, height: 3000, alt: 'A bakery counter', photographer: 'Jane Doe', url: 'https://www.pexels.com/photo/1/', src: { large2x: 'https://images.pexels.com/photos/1/large2x.jpeg' } }] }); } };
+  const none = await images.searchPexels('bakery counter', { http, env: {} });
+  assert.deepEqual(none, []);
+  assert.equal(seen, null, 'no key, no request');
+  const rows = await images.searchPexels('bakery counter', { http, env: { PEXELS_API_KEY: 'test-key' } });
+  assert.equal(seen.headers.Authorization, 'test-key');
+  assert.equal(seen.url.includes('test-key'), false, 'the key is not in the URL');
+  assert.equal(new URL(seen.url).searchParams.get('query'), 'bakery counter');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].licenceClass, 'PEXELS');
+  assert.equal(rows[0].licence, 'Pexels licence');
+  assert.equal(rows[0].licenceVerified, true);
+  assert.equal(rows[0].creator, 'Jane Doe');
+  assert.equal(rows[0].sourceUrl, 'https://www.pexels.com/photo/1/');
+  assert.equal(images.eligible(rows[0]), true);
+});
+
+test('Pixabay search puts the key in the query string, and parses a Pixabay licence record', async () => {
+  let seenUrl = '';
+  const body = JSON.stringify({ hits: [{ imageWidth: 3000, imageHeight: 2000, tags: 'bakery, bread', user: 'pixuser', pageURL: 'https://pixabay.com/photos/bakery-1/', largeImageURL: 'https://cdn.pixabay.com/photo/large.jpg', webformatURL: 'https://cdn.pixabay.com/photo/web.jpg' }] });
+  const http = { getResponse: async (url) => { seenUrl = url; return { status: 200, headers: {}, text: body }; } };
+  assert.deepEqual(await images.searchPixabay('bakery', { http, env: {}, pool: null }), []);
+  assert.equal(seenUrl, '', 'no key, no request');
+  const rows = await images.searchPixabay('bakery', { http, pool: new PixabayPool(['test-key']) });
+  assert.equal(new URL(seenUrl).searchParams.get('key'), 'test-key');
+  assert.equal(rows[0].licenceClass, 'PIXABAY');
+  assert.equal(rows[0].licence, 'Pixabay Content Licence');
+  assert.equal(rows[0].thumbUrl, 'https://cdn.pixabay.com/photo/web.jpg');
+  assert.equal(images.eligible(rows[0]), true);
+});
+
+test('a keyed record with an unlisted licence class is not eligible', () => {
+  assert.equal(images.eligible(cand({ licenceClass: 'NC', licence: 'Pexels licence' })), false);
+});
+
+test('a Pexels record flows through the pipeline with its licence label and attribution', async () => {
+  const pexels = { name: 'Pexels', search: async () => [cand({ provider: 'Pexels', licence: 'Pexels licence', licenceClass: 'PEXELS', licenceUrl: 'https://www.pexels.com/license/', licenceVerified: true, url: 'https://images.pexels.com/p.png', sourceUrl: 'https://www.pexels.com/photo/1/', creator: 'Jane Doe' })] };
+  const result = await images.findPictureImage({
+    queries: ['passenger handing passport at check-in counter'],
+    scene: 'Two people stand at an airport counter.',
+    keywords: ['passport', 'while'],
+    providers: [pexels],
+    transport: serve('image/png', pngFixture(1200, 800)),
+    callModel: async () => acceptJson(),
+  });
+  assert.equal(result.image.licence, 'Pexels licence');
+  assert.equal(result.image.provider, 'Pexels');
+  assert.equal(result.image.creator, 'Jane Doe');
+});
+
+test('Pixabay keys come from the list, numbered slots and the bare variable, without duplicates or blanks', () => {
+  const env = { PIXABAY_API_KEYS: 'aaa, bbb  ccc', PIXABAY_API_KEY_1: 'ddd', PIXABAY_API_KEY_9: 'bbb', PIXABAY_API_KEY: 'eee' };
+  assert.deepEqual(loadPixabayKeys(env), ['aaa', 'bbb', 'ccc', 'ddd', 'eee']);
+  assert.deepEqual(loadPixabayKeys({}), []);
+});
+
+test('the Pixabay pool rotates round-robin and skips a cooled key', () => {
+  let clock = 1000000;
+  const pool = new PixabayPool(['k1', 'k2', 'k3'], { now: () => clock });
+  const taken = [];
+  for (let i = 0; i < 4; i += 1) taken.push(pool.take(pool.order()[0]));
+  assert.deepEqual(taken, ['k1', 'k2', 'k3', 'k1']);
+  pool.observe(1, { status: 429, headers: { 'retry-after': '5' } });
+  assert.deepEqual(pool.order(), [2, 0], 'the cooled key is skipped');
+  clock += 5000;
+  assert.deepEqual(pool.order(), [1, 2, 0], 'and returns once the cooldown ends, from the round-robin position');
+});
+
+test('a key with its window spent is cooled until X-RateLimit-Reset, and a 429 without headers cools for a minute', () => {
+  let clock = 0;
+  const pool = new PixabayPool(['a', 'b'], { now: () => clock });
+  pool.observe(0, { status: 200, headers: { 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '30' } });
+  assert.deepEqual(pool.order(), [1]);
+  clock = 29000;
+  assert.deepEqual(pool.order(), [1]);
+  clock = 30000;
+  assert.deepEqual(pool.order(), [0, 1]);
+  pool.observe(1, { status: 429, headers: {} });
+  clock = 89000;
+  assert.deepEqual(pool.order(), [0]);
+  clock = 90000;
+  assert.deepEqual(pool.order(), [0, 1]);
+});
+
+test('a key is paced to 100 requests per 60 seconds, the Pixabay default', () => {
+  let clock = 0;
+  const pool = new PixabayPool(['a', 'b'], { now: () => clock });
+  for (let i = 0; i < 100; i += 1) pool.take(0);
+  assert.deepEqual(pool.order(), [1], 'key a has spent its window');
+  clock = 60001;
+  assert.deepEqual(pool.order(), [1, 0]);
+});
+
+test('rate headers are read from Headers objects and plain objects, and bad values are ignored', () => {
+  const now = 5000;
+  const fromHeaders = new Map([['x-ratelimit-remaining', '7'], ['x-ratelimit-reset', '12'], ['retry-after', '3']]);
+  const asMap = { get: (name) => fromHeaders.get(name) };
+  assert.deepEqual(parseRateHeaders(asMap, now), { remaining: 7, resetAt: 5000 + 12000, retryAfterMs: 3000 });
+  assert.deepEqual(parseRateHeaders({ 'X-RATELIMIT-REMAINING': '0' }, now), { remaining: 0, resetAt: null, retryAfterMs: null });
+  assert.deepEqual(parseRateHeaders({ 'x-ratelimit-remaining': 'soon', 'retry-after': 'Wed, 21 Oct' }, now), { remaining: null, resetAt: null, retryAfterMs: null });
+  assert.deepEqual(parseRateHeaders(undefined, now), { remaining: null, resetAt: null, retryAfterMs: null });
+});
+
+test('keys are redacted from text, including URL key parameters', () => {
+  assert.equal(redact('failed for secret-key-1 at https://pixabay.com/api/?key=secret-key-1&q=x', ['secret-key-1']), 'failed for [redacted] at https://pixabay.com/api/?key=[redacted]&q=x');
+  assert.equal(redact('https://pixabay.com/api/?q=x&key=unknownvalue'), 'https://pixabay.com/api/?q=x&key=[redacted]');
+});
+
+test('Pixabay search rotates past a 429 key, and the error text never carries a key', async () => {
+  const pool = new PixabayPool(['key-one', 'key-two'], { now: () => 0 });
+  const used = [];
+  const http = {
+    getResponse: async (url) => {
+      const key = new URL(url).searchParams.get('key');
+      used.push(key);
+      if (key === 'key-one') return { status: 429, headers: { 'retry-after': '60' }, text: '' };
+      return { status: 200, headers: { 'x-ratelimit-remaining': '99' }, text: JSON.stringify({ hits: [] }) };
+    },
+  };
+  assert.deepEqual(await images.searchPixabay('bakery', { http, pool }), []);
+  assert.deepEqual(used, ['key-one', 'key-two']);
+  assert.equal(pool.counts[0].rateLimited, 1);
+
+  const leaky = { getResponse: async () => { throw new Error('connect failed for key-two'); } };
+  await assert.rejects(images.searchPixabay('bakery', { http: leaky, pool: new PixabayPool(['key-two'], { now: () => 0 }) }), (error) => {
+    assert.equal(error.message.includes('key-two'), false);
+    return true;
+  });
+
+  const allBusy = { getResponse: async () => ({ status: 429, headers: {}, text: '' }) };
+  await assert.rejects(images.searchPixabay('bakery', { http: allBusy, pool: new PixabayPool(['x1', 'x2'], { now: () => 0 }) }), (error) => error.code === 'http_429');
+});
+
+test('Pixabay keys are never in pipeline events, and a pool with every key cooling reports keys_cooling', async () => {
+  const pool = new PixabayPool(['secret-zz'], { now: () => 0 });
+  pool.observe(0, { status: 429, headers: { 'retry-after': '60' } });
+  const events = [];
+  const result = await images.findPictureImage({
+    queries: ['harbour boats'],
+    scene: 'Boats.',
+    keywords: ['harbour', 'while'],
+    providers: [{ name: 'Pixabay', search: (query, options) => images.searchPixabay(query, { ...options, pool }) }],
+    transport: serve('image/png', pngFixture(1200, 800)),
+    callModel: async () => acceptJson(),
+    onEvent: (event) => events.push(event),
+  });
+  assert.equal(result.image, null);
+  assert.equal(JSON.stringify(events).includes('secret-zz'), false);
+  assert.equal(events.find((event) => event.stage === 'search').reason, 'keys_cooling');
 });
 
 test('GET /image/:id is rate limited per learner', async () => {
