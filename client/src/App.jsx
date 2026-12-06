@@ -191,9 +191,20 @@ export default function App() {
   }
 
   async function onPdf() {
-    if (!sheetRef.current) return;
+    if (!report) return;
     setExporting(true);
-    try { await exportPdf(sheetRef.current, `${activeMode}-${task.label}-mark-sheet`.replace(/\s+/g, '-')); } catch (err) { setError('The PDF could not be built. Try again.'); } finally { setExporting(false); }
+    try {
+      const minutes = Number(task.timeMinutes) || 0;
+      await exportPdf(report, {
+        name: `${activeMode}-${task.label}-mark-sheet`.replace(/\s+/g, '-'),
+        answer,
+        timeLimit: minutes ? `${minutes} minutes` : '',
+        date: new Date().toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' }),
+      });
+    } catch (err) {
+      console.error('PDF export failed', err);
+      setError(err?.message ? `${err.message} If it keeps failing, use your browser's Print command and choose Save as PDF.` : 'The PDF could not be built. Try again.');
+    } finally { setExporting(false); }
   }
 
   async function onForget() {
