@@ -1,19 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Highlighter, MessageSquare, Moon, Sun, Timer, Underline } from 'lucide-react';
-import Button from './components/Button';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ImagePlus, Moon, Pause, Play, RotateCcw, Sparkles, Sun, Trash2 } from 'lucide-react';
+import BuildSentence, { allPlaced, tilesToAnswers } from './components/BuildSentence';
+import ChatDock from './components/ChatDock';
+import Listen from './components/Listen';
 import Report from './components/Report';
-import { examModes, MODE_STORAGE_KEY, sentenceCount, wordCount } from './lib/exam';
-import { escapeMessage } from './lib/format';
-import { sampleReport } from './lib/sampleReport';
+import Stimulus from './components/Stimulus';
+import { evaluate, forgetMe, generateQuestion, getCatalog } from './lib/api';
+import { clock, limitText, safeGet, safeSet, sentenceCount, taskOf, trackOf, wordCount } from './lib/exam';
+import { exportPdf } from './lib/pdf';
 
-const LOADER_TIPS = [
-  'The examiner is separating score evidence from style preference.',
-  'The diagnosis is looking for the cause, not only the surface edit.',
-  'The correction coach is turning a mistake into a rule.',
-  'The synthesis is writing the next practice step.',
-];
+const MARK_STAGES = ['Reading the prompt and your draft', 'Scoring against the published descriptors', 'Diagnosing the causes of each error', 'Correcting the draft and writing a model', 'Planning your next practice'];
+const MAX_IMAGE = 3 * 1024 * 1024;
 
-const LOADER_NAMES = ['Examiner', 'Diagnosis', 'Coach', 'Synthesis'];
+const draftKey = (mode, track, part) => `${mode}:${track}:${part}`;
+
+function readTheme() {
+  const saved = safeGet('wj-theme', '');
+  if (saved === 'light' || saved === 'dark') return saved;
+  return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
 
 function readFile(file) {
   return new Promise((resolve, reject) => {
@@ -24,495 +29,322 @@ function readFile(file) {
   });
 }
 
-function readMode() {
-  const stored = localStorage.getItem(MODE_STORAGE_KEY);
-  return examModes[stored] ? stored : 'IELTS';
-}
-
 export default function App() {
-  const preview = useMemo(() => new URLSearchParams(window.location.search).get('sheet') === 'sample', []);
-  const [mode, setMode] = useState(readMode);
-  const [theme, setTheme] = useState(() => localStorage.getItem('ielts-theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  const config = examModes[mode] || examModes.IELTS;
-  const [target, setTarget] = useState(config.defaultTarget);
-  const [part, setPart] = useState('2');
-  const [question, setQuestion] = useState('');
-  const [answer, setAnswer] = useState('');
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [notes, setNotes] = useState('');
-  const [imageName, setImageName] = useState('');
-  const [imagePreview, setImagePreview] = useState('');
-  const [imageData, setImageData] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [catalog, setCatalog] = useState(null);
+  const [catalogError, setCatalogError] = useState('');
+  const [mode, setMode] = useState(() => safeGet('wj-mode', 'IELTS'));
+  const [tracks, setTracks] = useState(() => { try { return JSON.parse(safeGet('wj-tracks', '{}')); } catch (error) { return {}; } });
+  const [parts, setParts] = useState({});
+  const [targets, setTargets] = useState({});
+  const [theme, setTheme] = useState(readTheme);
+  const [drafts, setDrafts] = useState({});
   const [generating, setGenerating] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [confirm, setConfirm] = useState(null);
-  const [phase, setPhase] = useState(preview ? 'report' : 'empty');
-  const [report, setReport] = useState(preview ? sampleReport : null);
-  const [tip, setTip] = useState(0);
-  const [expanded, setExpanded] = useState(false);
-  const [timerOpen, setTimerOpen] = useState(false);
-  const [timerSeconds, setTimerSeconds] = useState(config.tasks['2'].timeMinutes * 60);
-  const [timerLeft, setTimerLeft] = useState(config.tasks['2'].timeMinutes * 60);
-  const [timerOn, setTimerOn] = useState(false);
-  const [timeUp, setTimeUp] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatBusy, setChatBusy] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const [messages, setMessages] = useState([]);
+  const [marking, setMarking] = useState(false);
+  const [stage, setStage] = useState(0);
+  const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
-  const questionRef = useRef(null);
-  const reportRef = useRef(null);
-  const imageRef = useRef(null);
-
-  const task = config.tasks[part] || config.tasks['2'];
+  const [timer, setTimer] = useState({ left: 0, on: false, base: 0 });
+  const sheetRef = useRef(null);
+  const sheetWrapRef = useRef(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('ielts-theme', theme);
+    safeSet('wj-theme', theme);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = theme === 'dark' ? '#100e0c' : '#1c1915';
+    if (meta) meta.content = theme === 'dark' ? '#050505' : '#f3f4f0';
   }, [theme]);
 
-  useEffect(() => {
-    localStorage.setItem(MODE_STORAGE_KEY, mode);
-    const next = examModes[mode];
-    setTarget(next.defaultTarget);
-    setPart('2');
-  }, [mode]);
-
-  useEffect(() => {
-    const minutes = task.timeMinutes;
-    setTimerSeconds(minutes * 60);
-    setTimerLeft(minutes * 60);
-    setTimerOn(false);
-    setTimeUp(false);
-  }, [mode, part, task.timeMinutes]);
-
-  useEffect(() => {
-    document.title = `Writing Journey · ${config.label} ${task.label}`;
-  }, [config.label, task.label]);
-
-  useEffect(() => {
-    if (!busy) return undefined;
-    const id = setInterval(() => setTip((value) => (value + 1) % LOADER_TIPS.length), 2200);
-    return () => clearInterval(id);
-  }, [busy]);
-
-  useEffect(() => {
-    if (!timerOn) return undefined;
-    const id = setInterval(() => {
-      setTimerLeft((value) => {
-        if (value <= 1) {
-          setTimerOn(false);
-          setTimeUp(true);
-          return 0;
-        }
-        return value - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [timerOn]);
-
-  useEffect(() => {
-    function onKey(event) {
-      if (event.key !== 'Escape') return;
-      setExpanded(false);
-      setTimerOpen(false);
-      setChatOpen(false);
-      setConfirm(null);
-      setTimeUp(false);
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+  const loadCatalog = useCallback(async () => {
+    setCatalogError('');
+    try { setCatalog(await getCatalog()); } catch (err) { setCatalogError(err.message); }
   }, []);
+  useEffect(() => { loadCatalog(); }, [loadCatalog]);
 
-  const count = wordCount(answer);
-  const countWarn = count > 0 && (count < task.minWords || (task.maxWords && count > task.maxWords));
-  const countTone = count === 0 ? '' : countWarn ? 'count-warn' : 'count-ready';
-  const meterWidth = Math.max(0, Math.min(100, task.minWords ? (count / task.minWords) * 100 : 0));
-  const clock = useMemo(() => {
-    const minutes = String(Math.floor(timerLeft / 60)).padStart(2, '0');
-    const seconds = String(timerLeft % 60).padStart(2, '0');
-    return `${minutes}:${seconds}`;
-  }, [timerLeft]);
+  const exam = catalog?.[mode] || (catalog ? catalog.IELTS : null);
+  const activeMode = catalog?.[mode] ? mode : 'IELTS';
+  const trackId = exam ? (exam.tracks[tracks[activeMode]] ? tracks[activeMode] : exam.defaultTrack) : '';
+  const track = exam ? trackOf(catalog, activeMode, trackId) : null;
+  const partId = track ? (track.tasks[parts[`${activeMode}:${trackId}`]] ? parts[`${activeMode}:${trackId}`] : Object.keys(track.tasks)[0]) : '';
+  const task = track ? track.tasks[partId] : null;
+  const target = exam ? (targets[activeMode] || exam.defaultTarget) : '';
+  const key = draftKey(activeMode, trackId, partId);
+  const draft = drafts[key] || {};
+  const patch = useCallback((changes) => setDrafts((current) => ({ ...current, [key]: { ...current[key], ...changes } })), [key]);
 
-  function markQuestion(command) {
-    questionRef.current?.focus();
-    document.execCommand(command, false, command === 'hiliteColor' ? '#fde68a' : null);
-    setQuestion(questionRef.current?.innerText || '');
-  }
+  // A saved draft comes back after a reload. Generated items and reports stay in memory only.
+  useEffect(() => {
+    if (!task) return;
+    const saved = safeGet(`wj-draft:${key}`, '');
+    if (saved && !drafts[key]?.answer) patch({ answer: saved });
+  }, [key, task]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (task) safeSet(`wj-draft:${key}`, draft.answer || ''); }, [draft.answer, key, task]);
 
-  async function onImage(event) {
-    const file = event.target.files?.[0];
-    setImageName(file ? file.name : '');
-    if (!file) {
-      setImagePreview('');
-      setImageData('');
-      return;
-    }
-    const data = await readFile(file);
-    setImagePreview(data);
-    setImageData(data);
-  }
+  useEffect(() => { safeSet('wj-mode', activeMode); }, [activeMode]);
+  useEffect(() => { safeSet('wj-tracks', JSON.stringify(tracks)); }, [tracks]);
 
-  function clearImage() {
-    setImageName('');
-    setImagePreview('');
-    setImageData('');
-    if (imageRef.current) imageRef.current.value = '';
-  }
+  useEffect(() => {
+    if (!task) return;
+    setTimer({ left: task.timeMinutes * 60, on: false, base: task.timeMinutes * 60 });
+    setError('');
+    document.title = `${activeMode} ${task.label} · Writing Journey`;
+  }, [key, task?.timeMinutes]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function generateQuestion() {
+  useEffect(() => {
+    if (!timer.on) return undefined;
+    const id = setInterval(() => setTimer((current) => (current.left <= 1 ? { ...current, left: 0, on: false } : { ...current, left: current.left - 1 })), 1000);
+    return () => clearInterval(id);
+  }, [timer.on]);
+
+  useEffect(() => {
+    if (!marking) return undefined;
+    setStage(0);
+    const id = setInterval(() => setStage((value) => Math.min(value + 1, MARK_STAGES.length - 1)), 9000);
+    return () => clearInterval(id);
+  }, [marking]);
+
+  const isBuild = task?.input === 'tiles';
+  const answer = draft.answer || '';
+  const words = wordCount(answer);
+  const sentences = sentenceCount(answer);
+  const generated = draft.generated;
+  const custom = draft.customOpen;
+  const questionText = custom ? (draft.custom || '') : (generated?.question || '');
+  const tileRows = draft.tiles;
+  const buildItems = generated?.stimulus?.items;
+
+  const gate = useMemo(() => {
+    if (!task || isBuild || !words) return null;
+    if (task.oneSentence && sentences > 1) return { ok: false, text: `${sentences} sentences. This task needs one.` };
+    if (task.minWords && words < task.minWords) return { ok: false, text: `${task.minWords - words} words under the ${task.minWords} minimum` };
+    if (task.maxWords && words > task.maxWords) return { ok: false, text: `${words - task.maxWords} words over the ${task.maxWords} limit` };
+    if (task.minWords || task.maxWords) return { ok: true, text: 'Within the length range' };
+    return null;
+  }, [task, isBuild, words, sentences]);
+
+  const canMark = isBuild ? Boolean(generated?.id) && allPlaced(tileRows) : words > 0 && (custom ? true : true);
+
+  async function onGenerate() {
     setGenerating(true);
-    setNotice('');
+    setError('');
     try {
-      const response = await fetch('/generate-question', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, part }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Question generation failed');
-      const text = [
-        data.sourceText ? `Source Text:\n${data.sourceText}` : '',
-        data.question || '',
-        [data.recommendedWords ? `Recommended words: ${data.recommendedWords}` : '', data.timeMinutes ? `Time: ${data.timeMinutes} minutes` : ''].filter(Boolean).join('\n'),
-      ].filter(Boolean).join('\n\n');
-      setQuestion(text);
-      if (questionRef.current) questionRef.current.innerText = text;
-    } catch (error) {
-      setNotice(error.message || 'Could not generate a question. Please try again.');
+      const item = await generateQuestion({ mode: activeMode, track: trackId, part: partId });
+      patch({ generated: item, customOpen: false, tiles: undefined, report: undefined });
+    } catch (err) {
+      setError(err.message);
     } finally {
       setGenerating(false);
     }
   }
 
-  async function runEvaluation() {
-    setConfirm(null);
-    setBusy(true);
-    setPhase('loading');
-    setTip(0);
-    setNotice('');
+  async function onImage(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_IMAGE) { setError('That image is over 3 MB. Use a smaller file.'); return; }
+    patch({ image: await readFile(file), imageName: file.name });
+  }
+
+  async function onMark() {
+    setMarking(true);
+    setError('');
+    patch({ report: undefined });
+    window.requestAnimationFrame(() => sheetWrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     try {
-      const response = await fetch('/evaluate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode,
-          targetScore: target,
-          band: target,
-          part,
-          question,
-          answer,
-          notes,
-          image: imageData,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Evaluation failed');
-      window.latestEvaluationContext = data;
-      setReport(data);
-      setPhase('report');
-    } catch (error) {
-      setReport({ error: error.message || 'Could not get evaluation. Please try again.' });
-      setPhase('report');
+      const body = { mode: activeMode, track: trackId, part: partId, targetScore: target, questionId: custom ? undefined : generated?.id, question: questionText, notes: draft.notes || '' };
+      if (isBuild) body.answers = tilesToAnswers(buildItems, tileRows);
+      else { body.answer = answer; if (custom && draft.image) body.image = draft.image; }
+      patch({ report: await evaluate(body) });
+    } catch (err) {
+      setError(err.status === 410 ? 'This practice set expired. Generate a new set.' : err.message);
     } finally {
-      setBusy(false);
+      setMarking(false);
     }
   }
 
-  function onSubmit(event) {
-    event.preventDefault();
-    const sentences = sentenceCount(answer);
-    if (task.oneSentence && sentences > 1) {
-      setConfirm('sentence');
-      return;
-    }
-    if (countWarn) {
-      setConfirm('length');
-      return;
-    }
-    runEvaluation();
-  }
-
-  async function sendChat(event) {
-    event.preventDefault();
-    const text = chatInput.trim();
-    if (!text || chatBusy) return;
-    const history = messages.slice(-8);
-    setMessages((items) => [...items, { role: 'user', content: text }]);
-    setChatInput('');
-    setChatBusy(true);
-    try {
-      const response = await fetch('/chat-assist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          history,
-          mode,
-          part,
-          evaluationContext: window.latestEvaluationContext || null,
-        }),
-      });
-      const data = await response.json();
-      setMessages((items) => [...items, { role: 'assistant', content: response.ok ? data.reply : (data.error || 'Could not get a response.') }]);
-    } catch {
-      setMessages((items) => [...items, { role: 'assistant', content: 'Could not get a response after retrying. Please try again.' }]);
-    } finally {
-      setChatBusy(false);
-    }
-  }
-
-  async function exportPdf() {
-    if (!reportRef.current) return;
+  async function onPdf() {
+    if (!sheetRef.current) return;
     setExporting(true);
-    try {
-      const html2canvas = (await import('html2canvas')).default;
-      const { jsPDF } = await import('jspdf');
-      const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue('--sheet').trim() || '#fbf8f3';
-      const canvas = await html2canvas(reportRef.current, { scale: 2, backgroundColor });
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const imgWidth = 210;
-      const pageHeight = 295;
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-      let heightLeft = imgHeight;
-      let position = 0;
-      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, position, imgWidth, imgHeight);
-      heightLeft -= pageHeight;
-      while (heightLeft > 0) {
-        position = heightLeft - imgHeight;
-        pdf.addPage();
-        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, position, imgWidth, imgHeight);
-        heightLeft -= pageHeight;
-      }
-      pdf.save(`${config.label}_Evaluation_${new Date().toISOString().slice(0, 10)}.pdf`);
-    } finally {
-      setExporting(false);
-    }
+    try { await exportPdf(sheetRef.current, `${activeMode}-${task.label}-mark-sheet`.replace(/\s+/g, '-')); } catch (err) { setError('The PDF could not be built. Try again.'); } finally { setExporting(false); }
   }
 
-  const confirmCopy = confirm === 'sentence'
-    ? 'Summarize Written Text should be one sentence. Mark this draft anyway?'
-    : `This draft is outside the recommended range (${task.guidance}). Mark it anyway?`;
+  async function onForget() {
+    if (!window.confirm('Erase everything the desk remembers about you, including past marks and tutor notes? This cannot be undone.')) return;
+    try { await forgetMe(); setError(''); } catch (err) { setError(err.message); }
+  }
+
+  if (!catalog) {
+    return (
+      <main className="main" style={{ minHeight: '100dvh', alignContent: 'center', justifyItems: 'start', maxWidth: '36rem', margin: '0 auto' }}>
+        <h1 className="brand">Writing <b>Journey</b></h1>
+        {catalogError ? (
+          <>
+            <p className="error" role="alert">{catalogError}</p>
+            <button type="button" className="btn primary" onClick={loadCatalog}>Try again</button>
+          </>
+        ) : <p className="data faint typing">Opening the desk</p>}
+      </main>
+    );
+  }
+
+  const report = draft.report;
+  const showSheet = marking || Boolean(report);
+  const chatContext = { mode: activeMode, track: trackId, part: partId, taskName: task.label };
 
   return (
-    <div className="app">
-      <a className="skip" href="#ielts-form">Skip to the draft</a>
+    <>
       <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">WJ</span>
-          <div>
-            <h1>Writing Journey</h1>
-            <p className="session">{config.label} · {task.label} · target {target}</p>
-          </div>
+        <h1 className="brand">Writing <b>Journey</b></h1>
+        <div className="tabs" role="tablist" aria-label="Exam">
+          {Object.keys(catalog).map((m) => (
+            <button key={m} id={`mode-${m}`} role="tab" type="button" aria-selected={m === activeMode} onClick={() => setMode(m)}>{m}</button>
+          ))}
         </div>
-        <div className="top-actions">
-          <fieldset className="mode-switch" aria-label="Writing test mode">
-            {['IELTS', 'PTE'].map((value) => (
-              <label key={value}>
-                <input className="sr-only" type="radio" name="writing-mode" value={value} checked={mode === value} onChange={() => setMode(value)} />
-                <span>{value}</span>
-              </label>
-            ))}
-          </fieldset>
-          <Button id="timer-toggle" tone="ghost" aria-expanded={timerOpen} aria-label={`Exam timer ${clock}`} onClick={() => setTimerOpen((open) => !open)}>
-            <Timer size={16} />
-            <span>{clock}</span>
-          </Button>
-          <Button id="draggable-chatbot" tone="ghost" aria-expanded={chatOpen} onClick={() => setChatOpen((open) => !open)}>
-            <MessageSquare size={16} />
-            Ask
-          </Button>
-          <Button id="theme-toggle" tone="ghost" className="btn-icon" aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-          </Button>
+        <div className="tools">
+          <button type="button" id="theme-toggle" className="btn quiet icon-btn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'}>{theme === 'dark' ? <Sun /> : <Moon />}</button>
+          <button type="button" className="btn quiet icon-btn" onClick={onForget} aria-label="Erase what the desk remembers about me" title="Erase my data"><Trash2 /></button>
         </div>
       </header>
 
-      <main className="workspace">
-        <form id="ielts-form" className="script" onSubmit={onSubmit}>
-          <div className="script-body">
-            <div className="field-row">
-              <label className="field" id="target-label">
-                {config.targetLabel}
-                <select id="band-select" value={target} onChange={(event) => setTarget(event.target.value)} required>
-                  {config.targetValues.map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
-              <label className="field" id="part-label">
-                {mode === 'PTE' ? 'Writing task' : 'Writing part'}
-                <select id="part-select" value={part} onChange={(event) => setPart(event.target.value)} required>
-                  {Object.entries(config.tasks).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}
-                </select>
-              </label>
-            </div>
+      <div className="desk">
+        <aside className="rail" aria-label="Task setup">
+          {Object.keys(exam.tracks).length > 1 ? (
+            <section>
+              <h2>{activeMode === 'IELTS' ? 'Module' : 'Version'}</h2>
+              <div className="tabs" role="group" aria-label="Version">
+                {Object.values(exam.tracks).map((t) => (
+                  <button key={t.id} type="button" aria-pressed={t.id === trackId} onClick={() => setTracks((current) => ({ ...current, [activeMode]: t.id }))}>{t.label}</button>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
-            <div>
-              <div className="prompt-head">
-                <label id="question-label" htmlFor="question-display">Question</label>
-                <div role="group" aria-label="Prompt marks">
-                  <Button id="btn-highlight" tone="quiet" onClick={() => markQuestion('hiliteColor')}><Highlighter size={14} /> Highlight</Button>
-                  <Button id="btn-underline" tone="quiet" onClick={() => markQuestion('underline')}><Underline size={14} /> Underline</Button>
+          <section>
+            <h2>Task</h2>
+            <div className="tasklist">
+              {Object.values(track.tasks).map((t) => (
+                <button key={t.id} type="button" aria-current={t.id === partId} onClick={() => setParts((current) => ({ ...current, [`${activeMode}:${trackId}`]: t.id }))}>
+                  <span className="ttl">{t.label}</span>
+                  <span className="data">{t.timeMinutes} min</span>
+                  <span className="name">{t.name}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="field">
+            <h2 style={{ margin: 0 }}>{exam.targetLabel}</h2>
+            <select id="target-select" className="select" value={target} onChange={(event) => setTargets((current) => ({ ...current, [activeMode]: event.target.value }))} aria-label={exam.targetLabel}>
+              {exam.targetValues.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </section>
+
+          <section>
+            <h2>This task</h2>
+            <dl className="limits">
+              <div><dt>Length</dt><dd>{limitText(task)}</dd></div>
+              <div><dt>Time</dt><dd className="num">{task.timeMinutes} min{task.timeInferred ? ' (estimated)' : ''}</dd></div>
+              <div><dt>Scale</dt><dd className="num">{task.scoring === 'band' ? '0 to 9 bands' : `0 to ${task.itemMax} points`}</dd></div>
+            </dl>
+          </section>
+
+          <section className="timer">
+            <h2 style={{ margin: 0 }}>Timer</h2>
+            <p className={`clock ${timer.left === 0 && timer.base ? 'up' : ''}`} id="timer-clock" role="timer" aria-live="off">{clock(timer.left)}</p>
+            <div className="row">
+              <button type="button" id="timer-toggle" className="btn small" onClick={() => setTimer((current) => ({ ...current, on: !current.on && current.left > 0 }))} disabled={timer.left === 0}>{timer.on ? <><Pause />Pause</> : <><Play />Start</>}</button>
+              <button type="button" className="btn quiet small" onClick={() => setTimer((current) => ({ ...current, left: current.base, on: false }))} aria-label="Reset timer"><RotateCcw /></button>
+            </div>
+            {timer.left === 0 && timer.base ? <p className="data" style={{ color: 'var(--bad)' }} role="status">Time is up</p> : null}
+          </section>
+        </aside>
+
+        <main className={`main ${showSheet ? 'split' : ''}`}>
+          <div className="workspace">
+            <section className="panel" aria-labelledby="prompt-title">
+              <div className="panel-head">
+                <h2 id="prompt-title">Prompt</h2>
+                {!isBuild ? (
+                  <button type="button" className="btn quiet small" aria-pressed={Boolean(custom)} onClick={() => patch({ customOpen: !custom })}>{custom ? 'Use a generated prompt' : 'Use my own prompt'}</button>
+                ) : null}
+                <button type="button" id="generate-question-btn" className="btn primary small" onClick={onGenerate} disabled={generating}><Sparkles />{generating ? 'Writing the item' : generated ? 'New prompt' : isBuild ? 'Generate a set' : 'Generate a prompt'}</button>
+              </div>
+              <div className="panel-body">
+                {generating ? <div className="scan" role="status" aria-label="Generating" /> : null}
+                {custom && !isBuild ? (
+                  <>
+                    <label className="field">
+                      <span className="data">Paste the question</span>
+                      <textarea id="question-input" className="textarea" value={draft.custom || ''} onChange={(event) => patch({ custom: event.target.value })} rows={6} maxLength={6000} />
+                    </label>
+                    {task.needsVisual ? (
+                      <div className="statusbar" style={{ padding: 0 }}>
+                        <label className="btn quiet small" style={{ cursor: 'pointer' }}><ImagePlus />{draft.imageName ? 'Replace image' : 'Add the chart image'}<input type="file" accept="image/*" onChange={onImage} className="sr-only" /></label>
+                        {draft.imageName ? <span className="data faint">{draft.imageName}</span> : <span className="data faint">Optional. Reads the chart for scoring.</span>}
+                        {draft.image ? <button type="button" className="btn quiet small" onClick={() => patch({ image: '', imageName: '' })}>Remove</button> : null}
+                      </div>
+                    ) : null}
+                    {questionText ? <Listen text={questionText} label="Listen" /> : null}
+                  </>
+                ) : generated ? (
+                  <Stimulus item={generated} />
+                ) : (
+                  <div className="hint">{isBuild ? 'Generate a practice set. Each item gives you tiles to arrange into one sentence.' : `Generate an ${activeMode} ${task.label} prompt, or use your own. The prompt matches the official format.`}</div>
+                )}
+              </div>
+            </section>
+
+            <section className="panel" aria-labelledby="draft-title">
+              <div className="panel-head">
+                <h2 id="draft-title">{isBuild ? 'Build the sentences' : 'Your draft'}</h2>
+                {!isBuild && answer ? <button type="button" className="btn quiet small" onClick={() => patch({ answer: '' })}>Clear</button> : null}
+              </div>
+              {isBuild ? (
+                <div className="panel-body">
+                  {buildItems ? <BuildSentence items={buildItems} value={tileRows} onChange={(rows) => patch({ tiles: rows })} /> : <div className="hint">The tiles appear when you generate a set.</div>}
                 </div>
-              </div>
-              <div
-                id="question-display"
-                ref={questionRef}
-                className="prompt"
-                contentEditable={!busy}
-                role="textbox"
-                aria-multiline="true"
-                aria-labelledby="question-label"
-                data-placeholder={config.questionPlaceholder}
-                onInput={(event) => setQuestion(event.currentTarget.innerText)}
-              />
-              <textarea id="question-input" className="sr-only" value={question} readOnly tabIndex={-1} aria-hidden="true" />
-              <div className="tool-row">
-                <Button id="generate-question-btn" tone="quiet" onClick={generateQuestion} disabled={generating || busy}>
-                  {generating ? 'Generating…' : 'Generate question'}
-                </Button>
-                <label className="file-btn">
-                  Upload question image
-                  <input id="image-input" ref={imageRef} className="sr-only" type="file" accept="image/*" onChange={onImage} />
-                </label>
-                <span id="image-file-name" className="file-name">{imageName}</span>
-              </div>
-              {notice ? <p className="notice" role="alert">{notice}</p> : null}
-              {imagePreview ? (
-                <div className="preview">
-                  <img id="image-preview" src={imagePreview} alt="Question preview" />
-                  <Button tone="quiet" onClick={clearImage}>Remove image</Button>
+              ) : (
+                <div className="editor">
+                  <textarea id="answer-input" className="textarea" value={answer} onChange={(event) => patch({ answer: event.target.value })} placeholder={task.oneSentence ? 'Write one sentence.' : 'Write your answer here.'} aria-label="Your draft" spellCheck lang="en" />
+                  <div className="statusbar">
+                    <span className="data num" id="word-count">{words} words</span>
+                    {task.minWords ? <span className="meter" aria-hidden="true"><i style={{ width: `${Math.min(100, (words / task.minWords) * 100)}%` }} /></span> : null}
+                    {gate ? <span className={`data gate ${gate.ok ? 'ok' : ''}`} role="status">{gate.text}</span> : null}
+                  </div>
+                  <details className="notes">
+                    <summary className="data soft" style={{ cursor: 'pointer' }}>Planning notes for the examiner</summary>
+                    <label className="field" style={{ marginTop: '0.75rem' }}>
+                      <span className="sr-only">Planning notes</span>
+                      <textarea className="textarea" rows={3} maxLength={2000} value={draft.notes || ''} onChange={(event) => patch({ notes: event.target.value })} placeholder="Your outline or plan, if you made one." />
+                    </label>
+                  </details>
                 </div>
-              ) : <div id="image-preview" />}
-            </div>
-
-            <div>
-              <Button tone="quiet" id="show-note-btn" onClick={() => setNotesOpen((open) => !open)} aria-expanded={notesOpen}>
-                {notesOpen ? 'Hide planning notes' : 'Add planning notes'}
-              </Button>
-              {notesOpen ? (
-                <textarea id="note-input" className="notes" rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Point, example, result" />
-              ) : null}
-            </div>
-
-            <div className="answer-block">
-              <div className="answer-head">
-                <label htmlFor="answer-input">Your answer</label>
-                <Button tone="quiet" aria-label="Expand answer editor" onClick={() => setExpanded(true)}>Expand</Button>
+              )}
+              <div className="statusbar" style={{ borderTop: '1px solid var(--line)' }}>
+                {error ? <p className="error" role="alert" style={{ flex: '1 1 100%' }}>{error}</p> : null}
+                <span className="data faint">{isBuild ? 'Scored by code against the keyed sentences' : 'Scored by a panel of specialist agents'}</span>
+                <button type="button" id="evaluate-btn" className="btn primary spacer" onClick={onMark} disabled={!canMark || marking}>{marking ? 'Marking' : isBuild ? 'Check my sentences' : 'Mark my draft'}</button>
               </div>
-              <textarea id="answer-input" className="script-area" value={answer} onChange={(event) => setAnswer(event.target.value)} required placeholder="Paste or type your answer here." />
+            </section>
+          </div>
+
+          {showSheet ? (
+            <div className="sheet-wrap" ref={sheetWrapRef}>
+              {marking ? (
+                <div className="progress" role="status" aria-live="polite">
+                  <h2 style={{ fontWeight: 300, fontSize: '1.5rem', letterSpacing: '-0.02em' }}>{isBuild ? 'Checking your sentences' : 'Marking your draft'}</h2>
+                  <div className="scan" />
+                  {!isBuild ? (
+                    <ol>{MARK_STAGES.map((text, index) => <li key={text} className={index === stage ? 'on' : ''}>{text}</li>)}</ol>
+                  ) : <p className="soft">The sentences are checked by code. The tutor then explains each miss.</p>}
+                  <p className="data faint">This takes up to two minutes. Keep this page open.</p>
+                </div>
+              ) : <Report report={report} ref={sheetRef} onPdf={onPdf} exporting={exporting} target={activeMode === 'IELTS' ? target : undefined} />}
             </div>
-          </div>
-          <div className="script-bar">
-            <div className="count-row">
-              <div className="meter" data-tone={countWarn ? 'short' : 'ready'} aria-hidden="true">
-                <span style={{ width: `${meterWidth}%` }} />
-              </div>
-              <p id="word-count" className={countTone}>{count} words · {task.guidance}</p>
-            </div>
-            <Button id="submit-btn" tone="pen" type="submit" disabled={busy}>
-              {busy ? 'Marking…' : 'Mark this draft'}
-            </Button>
-          </div>
-        </form>
+          ) : null}
+        </main>
+      </div>
 
-        <section id="result-section" className="mark-panel" aria-live="polite">
-          <div className="mark-body" ref={reportRef}>
-            {phase === 'loading' ? (
-              <div id="loading-state" className="loading-sheet">
-                <h2>The examiner is reading this draft.</h2>
-                <ol>
-                  {LOADER_NAMES.map((name, index) => (
-                    <li key={name} aria-current={index === tip ? 'step' : undefined}>{name}</li>
-                  ))}
-                </ol>
-                <p id="loader-tip">{LOADER_TIPS[tip]}</p>
-              </div>
-            ) : (
-              <Report report={phase === 'empty' ? null : report} mode={mode} part={part} target={target} onExport={exportPdf} exporting={exporting} />
-            )}
-          </div>
-        </section>
-      </main>
-
-      {expanded ? (
-        <div className="veil" role="dialog" aria-modal="true" aria-labelledby="answer-modal-title">
-          <div className="modal">
-            <header>
-              <h2 id="answer-modal-title">Your answer</h2>
-              <Button tone="quiet" aria-label="Collapse editor" onClick={() => setExpanded(false)}>Close</Button>
-            </header>
-            <textarea id="answer-modal-input" className="script-area" value={answer} onChange={(event) => setAnswer(event.target.value)} />
-            <p id="answer-modal-word-count" className="count-row">{count} words · {task.guidance}</p>
-          </div>
-        </div>
-      ) : null}
-
-      {timerOpen ? (
-        <div id="timer-panel" className="timer-panel">
-          <header>
-            <h2>Exam timer</h2>
-            <Button tone="quiet" aria-label="Close timer" onClick={() => setTimerOpen(false)}>Close</Button>
-          </header>
-          <p id="timer-display" className="clock" data-urgent={timerLeft < 60 && (timerOn || timerLeft === 0)}>{clock}</p>
-          <div className="preset-row">
-            {[5, 10, 20, 40, 60].map((minutes) => (
-              <Button key={minutes} tone="quiet" disabled={timerOn} onClick={() => { setTimerSeconds(minutes * 60); setTimerLeft(minutes * 60); }}>{minutes}m</Button>
-            ))}
-          </div>
-          <div className="timer-actions">
-            <Button id="timer-start" tone="pen" onClick={() => setTimerOn((on) => !on)}>{timerOn ? 'Pause' : 'Start'}</Button>
-            <Button id="timer-reset" tone="quiet" onClick={() => { setTimerOn(false); setTimerLeft(timerSeconds); setTimeUp(false); }}>Reset</Button>
-          </div>
-        </div>
-      ) : null}
-
-      {timeUp ? (
-        <div className="veil" role="dialog" aria-modal="true" aria-label="Time is up">
-          <div className="dialog">
-            <h2>Time is up.</h2>
-            <p>Your timed session has ended. You can keep writing.</p>
-            <div className="dialog-actions">
-              <Button id="timer-timeout-dismiss" tone="pen" onClick={() => setTimeUp(false)}>Continue writing</Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {confirm ? (
-        <div className="veil" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-          <div className="dialog">
-            <h2 id="confirm-title">Check this draft</h2>
-            <p>{confirmCopy}</p>
-            <div className="dialog-actions">
-              <Button tone="quiet" onClick={() => setConfirm(null)}>Keep writing</Button>
-              <Button tone="pen" onClick={runEvaluation}>Mark this draft</Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {chatOpen ? (
-        <section id="chatbox" className="chat-panel" aria-label="Writing assistant">
-          <header>
-            <h2>Writing assistant</h2>
-            <Button id="close-chatbox" tone="quiet" aria-label="Close chat" onClick={() => setChatOpen(false)}>Close</Button>
-          </header>
-          <div id="chatbox-messages" className="chat-log">
-            {messages.length === 0 ? <p className="chat-empty">Ask about the task, this mark, or the next drill.</p> : null}
-            {messages.map((item, index) => (
-              <p key={`${item.role}-${index}`} className={item.role === 'user' ? 'bubble bubble-user' : 'bubble'} dangerouslySetInnerHTML={{ __html: escapeMessage(item.content) }} />
-            ))}
-            {chatBusy ? <p className="chat-empty">The examiner is reading your question.</p> : null}
-          </div>
-          <form id="chatbox-form" className="chat-form" onSubmit={sendChat}>
-            <textarea id="chatbox-input" value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder={config.chatPlaceholder} required maxLength={1000} />
-            <Button tone="pen" type="submit" disabled={chatBusy}>Send</Button>
-          </form>
-        </section>
-      ) : null}
-    </div>
+      <ChatDock context={chatContext} report={report} />
+    </>
   );
 }

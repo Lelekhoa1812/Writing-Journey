@@ -4,36 +4,69 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..', 'client', 'src');
-const app = fs.readFileSync(path.join(root, 'App.jsx'), 'utf8');
-const report = fs.readFileSync(path.join(root, 'components', 'Report.jsx'), 'utf8');
-const exam = fs.readFileSync(path.join(root, 'lib', 'exam.js'), 'utf8');
-const format = fs.readFileSync(path.join(root, 'lib', 'format.js'), 'utf8');
+const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
+const app = read('App.jsx');
+const report = read('components', 'Report.jsx');
+const dock = read('components', 'ChatDock.jsx');
+const listen = read('components', 'Listen.jsx');
+const build = read('components', 'BuildSentence.jsx');
+const stimulus = read('components', 'Stimulus.jsx');
+const api = read('lib', 'api.js');
+const format = read('lib', 'format.js');
+const css = read('index.css');
 
-test('frontend exposes theme toggle and structured report containers', () => {
-  ['theme-toggle', 'generate-question-btn', 'timer-toggle'].forEach((id) => {
-    assert.match(app, new RegExp(`id="${id}"`));
-  });
-  ['score-label', 'criterion-bars', 'sentence-output', 'idea-output', 'cohesion-output', 'vocab-output', 'grammar-output', 'diagnosis-output'].forEach((id) => {
+test('the desk reads its exams from the server catalog and exposes the core controls', () => {
+  assert.match(api, /'\/catalog'/);
+  ['theme-toggle', 'generate-question-btn', 'timer-toggle', 'evaluate-btn', 'answer-input'].forEach((id) => assert.match(app, new RegExp(`id="${id}"`)));
+  assert.match(app, /role="tablist"/);
+  assert.match(app, /Object\.keys\(catalog\)\.map/);
+});
+
+test('the report keeps its structured containers', () => {
+  ['score-label', 'score-notice', 'criterion-bars', 'sentence-output', 'idea-output', 'cohesion-output', 'vocab-output', 'grammar-output', 'diagnosis-output', 'correction-output', 'model-answer-output', 'practice-output'].forEach((id) => {
     assert.match(report, new RegExp(`id="${id}"`));
   });
 });
 
-test('frontend exposes IELTS/PTE mode switching and localStorage preference', () => {
-  assert.match(app, /name="writing-mode"/);
-  assert.match(app, /\['IELTS', 'PTE'\]/);
-  assert.match(exam, /MODE_STORAGE_KEY = 'writing-mode'/);
-  assert.match(exam, /Summarize Written Text/);
-  assert.match(exam, /Write Essay/);
-  assert.match(app, /\/generate-question/);
+test('Build a Sentence sends tiles, never reads an answer key', () => {
+  assert.match(app, /body\.answers = tilesToAnswers/);
+  assert.doesNotMatch(build + app + stimulus, /\.answer\b[^=]*item|item\.answer|\.sentence\b/);
 });
 
-test('frontend stores latest evaluation context for chat follow-ups', () => {
-  assert.match(app, /window\.latestEvaluationContext = data/);
-  assert.match(app, /evaluationContext: window\.latestEvaluationContext/);
-});
-
-test('frontend renders AI-controlled text through escaping helpers', () => {
+test('model text is escaped before it reaches innerHTML', () => {
   assert.match(format, /function escapeHTML/);
-  assert.match(format, /renderSafeMarkdown/);
-  assert.match(format, /function escapeMessage/);
+  assert.match(format, /function renderCorrectedDraft/);
+  assert.match(report, /renderCorrectedDraft\(report\.correction\)/);
+  assert.match(report, /renderSafeMarkdown\(report\.modelAnswer\)/);
+  assert.match(dock, /escapeMessage\(message\.content\)/);
+  const raw = [app, report, dock, listen, build, stimulus].join('\n').match(/dangerouslySetInnerHTML=\{\{ __html: ([^}]+) \}\}/g) || [];
+  raw.forEach((use) => assert.match(use, /render|escape|visual\.svg/, `unescaped innerHTML: ${use}`));
+});
+
+test('the chat dock is draggable, keyboard movable, bounded and remembers its place', () => {
+  assert.match(dock, /onPointerDown/);
+  assert.match(dock, /setPointerCapture/);
+  assert.match(dock, /ArrowLeft/);
+  assert.match(dock, /function clamp/);
+  assert.match(dock, /wj-dock-pos/);
+  assert.match(dock, /Escape/);
+  assert.match(dock, /sessionId/);
+  assert.match(dock, /resetChat/);
+});
+
+test('speech is offered on prompts, results and chat, and plays one voice at a time', () => {
+  assert.match(listen, /speak\(/);
+  assert.match(listen, /function stopCurrent/);
+  assert.match(stimulus, /<Listen/);
+  assert.match(report, /<Listen/);
+  assert.match(dock, /<Listen/);
+});
+
+test('the design keeps its tokens: square corners, hairlines, dot grid, reduced motion', () => {
+  assert.match(css, /--line:/);
+  assert.match(css, /radial-gradient\(rgb\(var\(--rgb\) \/ 0\.07\) 1px/);
+  assert.match(css, /prefers-reduced-motion: reduce/);
+  assert.match(css, /data-theme='light'/);
+  assert.doesNotMatch(css, /border-radius:\s*[1-9]/);
+  assert.match(css, /@fontsource-variable\/inter/);
 });

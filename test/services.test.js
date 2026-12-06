@@ -181,18 +181,20 @@ test('evaluateWriting scores TOEFL Academic Discussion on the 0 to 5 task scale 
 });
 
 test('generateQuestion composes a validated PTE summary item', async () => {
-  const passage = Array.from({ length: 40 }, (_, i) => `Renewable energy project number ${i} reduced costs for several towns and changed how people use power at home.`).join(' ');
+  const passage = Array.from({ length: 15 }, (_, i) => `Renewable energy project number ${i} reduced costs for several towns and changed how people use power at home.`).join(' ');
   const generated = await generateQuestion(
     { mode: 'PTE', track: 'academic', part: '1' },
     {
       client: {}, slm: 'small', skipVerify: true,
-      callModel: async () => JSON.stringify({ topic: 'renewable energy', passage }),
+      callModel: async () => JSON.stringify({ sourceText: passage }),
     },
   );
   assert.equal(generated.mode, 'PTE');
   assert.equal(generated.taskLabel, 'Summarize Written Text');
   assert.ok(generated.id);
-  assert.ok(generated.agentTraceSummary[0]);
+  assert.equal(generated.verified.fallback, false);
+  assert.equal(generated.agentTraceSummary[0].ok, true);
+  assert.match(generated.question, /Renewable energy project number 0/);
 });
 
 test('generateQuestion falls back to a validated item after malformed model output', async () => {

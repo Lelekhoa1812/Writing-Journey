@@ -1,276 +1,184 @@
-import CountUp from './CountUp';
-import Button from './Button';
-import { criterionLabels, examModes } from '../lib/exam';
+import { forwardRef } from 'react';
+import { Download } from 'lucide-react';
+import Listen from './Listen';
+import Ruler from './Ruler';
 import { renderCorrectedDraft, renderSafeMarkdown } from '../lib/format';
+import { scoreLabel } from '../lib/exam';
 
-const SHEET_CONTENTS = ['Criterion evidence', 'Diagnosis', 'Sentence clinic', 'Corrected draft', 'Model answer', 'Practice plan'];
+const arr = (value) => (Array.isArray(value) ? value : []);
 
-function EmptyNote({ children }) {
-  return <p className="prose">{children}</p>;
-}
-
-export default function Report({ report, onExport, exporting, mode = 'IELTS', part = '2', target = '' }) {
-  const config = examModes[report?.mode || mode] || examModes.IELTS;
-  const task = config.tasks[part] || config.tasks['2'];
-
-  if (!report) {
-    return (
-      <div id="empty-state" className="blank-sheet">
-        <h2>Your mark sheet is empty.</h2>
-        <p>Submit a draft. The examiner, diagnosis, correction, and practice plan will land here.</p>
-        <p className="blank-session">{config.label} · {task.label} · target {target} · {task.timeMinutes} minutes</p>
-        <dl className="blank-criteria">
-          {task.traits.map((trait) => (
-            <div key={trait.key}>
-              <dt>{trait.label}</dt>
-              <dd>— / {trait.max}</dd>
-            </div>
-          ))}
-        </dl>
-        <ul className="blank-contents">
-          {SHEET_CONTENTS.map((item) => <li key={item}>{item}</li>)}
-        </ul>
-      </div>
-    );
-  }
-
-  if (report.error) {
-    return (
-      <div className="mark-error">
-        <h2>The mark did not finish.</h2>
-        <p>{report.error}</p>
-        <p>Check the draft, then mark it again.</p>
-      </div>
-    );
-  }
-
-  const precision = report.scoreScale?.precision ?? config.scorePrecision;
-  const criteria = Object.keys(report.criteria || {});
-  const scoreMax = report.scoreScale?.max || config.scoreMax;
-
+function Section({ id, title, children, aside }) {
   return (
-    <article id="report-content" className="mark-sheet">
-      <header className="mark-head">
-        <div>
-          <p id="score-label" className="mark-score">
-            <span className="sr-only">{report.mode === 'PTE' ? `${report.score}/${scoreMax}` : Number(report.score).toFixed(precision)}</span>
-            <span aria-hidden="true">
-              {report.mode === 'PTE' ? (
-                <>
-                  <CountUp to={report.score} />
-                  <span>/{scoreMax}</span>
-                </>
-              ) : (
-                <CountUp to={report.score} decimals={precision} />
-              )}
-            </span>
-          </p>
-          <p id="score-notice" className="mark-notice">
-            {report.scoreNotice || 'Practice estimate. This is not an official test score.'}
-          </p>
-          {report.wordCount ? <p className="mark-meta">{report.wordCount} words counted in this draft.</p> : null}
-        </div>
-        <Button id="export-pdf-btn" tone="quiet" onClick={onExport} disabled={exporting}>
-          {exporting ? 'Preparing PDF…' : 'Export PDF'}
-        </Button>
-      </header>
-
-      <nav className="mark-nav" aria-label="Mark sheet sections">
-        <a href="#overview-output">Overview</a>
-        <a href="#criteria-output">Criteria</a>
-        <a href="#sentence-output">Sentences</a>
-        <a href="#correction-output">Draft</a>
-        <a href="#model-answer-output">Model</a>
-        <a href="#practice-output">Practice</a>
-      </nav>
-
-      <div id="criterion-bars" className="criterion-list">
-        {criteria.map((key) => {
-          const value = Number(report[key] ?? report.criteria?.[key]?.score ?? 0);
-          const barMax = Number(report.criteria?.[key]?.max || scoreMax);
-          const label = report.criteria?.[key]?.label || criterionLabels[key] || key;
-          const shown = report.mode === 'PTE' ? `${value}/${barMax}` : value.toFixed(precision);
-          return (
-            <div key={key}>
-              <p>
-                <span>{label}</span>
-                <strong>{shown}</strong>
-              </p>
-              <div className="bar" aria-hidden="true">
-                <span style={{ width: `${Math.max(0, Math.min(100, (value / barMax) * 100))}%` }} />
-              </div>
-            </div>
-          );
-        })}
+    <section className="section" id={id}>
+      <div className="panel-head" style={{ padding: 0, border: 0 }}>
+        <h2>{title}</h2>
+        {aside}
       </div>
-
-      <section className="sheet-section" id="overview-section">
-        <h2>Teacher overview</h2>
-        <p id="overview-output" className="prose">{report.overview}</p>
-        {report.encouragement ? <p className="prose">{report.encouragement}</p> : null}
-        <ul id="target-gap-output" className="chips">
-          {(report.targetBandGap || []).map((item) => <li key={item}>{item}</li>)}
-        </ul>
-        <ol id="priority-output" className="priority-list">
-          {(report.topPriorities || []).map((item, index) => (
-            <li key={item}>
-              <span className="num">{index + 1}</span>
-              <span>{item}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <section className="sheet-section">
-        <h2>Criterion evidence</h2>
-        <div id="criteria-output" className="stack">
-          {criteria.map((key) => {
-            const detail = report.criteria?.[key] || {};
-            const label = detail.label || criterionLabels[key] || key;
-            return (
-              <article key={key} className="criterion-block">
-                <h3>{label}</h3>
-                <p className="score-line">{Number(report[key] || detail.score || 0).toFixed(precision)} / {detail.max || scoreMax}</p>
-                <p className="prose">{detail.reason || report[`${key}_reason`]}</p>
-                <ul className="evidence">
-                  {(detail.evidence || []).map((item) => <li key={item}>{item}</li>)}
-                </ul>
-                {detail.nextStep ? <p className="next-step">{detail.nextStep}</p> : null}
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      {(report.diagnostics || []).length ? (
-        <section className="sheet-section">
-          <h2>Diagnosis</h2>
-          <div id="diagnosis-output" className="stack">
-            {report.diagnostics.map((item) => (
-              <article key={`${item.criterion}-${item.issue}`} className="criterion-block">
-                <h3>{criterionLabels[item.criterion] || item.criterion}: {item.issue}</h3>
-                <p className="prose">{item.rootCause}</p>
-                <p className="prose">{item.whyItMatters}</p>
-                <p className="next-step">{item.fixStrategy}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      <section className="sheet-section">
-        <h2>Sentence clinic</h2>
-        <div id="sentence-output" className="stack">
-          {(report.sentenceInsights || []).length ? report.sentenceInsights.map((item) => (
-            <details key={`${item.sentenceNumber}-${item.original}`} className="clinic">
-              <summary>{item.original || `Sentence ${item.sentenceNumber}`}</summary>
-              <p>{item.revised}</p>
-              <p>Why: {item.whyWrong}</p>
-              <p className="rule">Rule: {item.principle}</p>
-            </details>
-          )) : <EmptyNote>No sentence-level insights were supplied.</EmptyNote>}
-        </div>
-      </section>
-
-      <section className="sheet-section pair">
-        <div>
-          <h2>Idea depth</h2>
-          <div id="idea-output" className="stack">
-            {(report.ideaInsights || []).length ? report.ideaInsights.map((item) => (
-              <article key={item.originalIdea}>
-                <h3>{item.originalIdea}</h3>
-                <p>{item.problem}</p>
-                <p className="next-step">{item.deeperAlternative}</p>
-              </article>
-            )) : <EmptyNote>No idea-depth notes were supplied.</EmptyNote>}
-          </div>
-        </div>
-        <div>
-          <h2>Coherence flow</h2>
-          <div id="cohesion-output" className="stack">
-            {(report.cohesionMap || []).length ? report.cohesionMap.map((item) => (
-              <div key={item.step}>
-                <h3><span className="num">{item.step}</span> {item.role}</h3>
-                <p>{item.linkQuality}</p>
-                <p className="next-step">{item.improvement}</p>
-              </div>
-            )) : <EmptyNote>No coherence map was supplied.</EmptyNote>}
-          </div>
-        </div>
-      </section>
-
-      <section className="sheet-section pair">
-        <div>
-          <h2>Vocabulary upgrades</h2>
-          <div id="vocab-output">
-            {(report.vocabularyUpgrades || []).length ? (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Original</th>
-                    <th>Upgrade</th>
-                    <th>Why</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.vocabularyUpgrades.map((item) => (
-                    <tr key={`${item.original}-${item.upgrade}`}>
-                      <td>{item.original}</td>
-                      <td>{item.upgrade}</td>
-                      <td>{item.reason}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : <EmptyNote>No vocabulary upgrades were supplied.</EmptyNote>}
-          </div>
-        </div>
-        <div>
-          <h2>Grammar patterns</h2>
-          <div id="grammar-output" className="stack">
-            {(report.grammarPatterns || []).length ? report.grammarPatterns.map((item) => (
-              <article key={item.pattern}>
-                <h3>{item.pattern}</h3>
-                <p>{item.problem}</p>
-                <p className="next-step">{item.exampleFix}</p>
-              </article>
-            )) : <EmptyNote>No grammar patterns were supplied.</EmptyNote>}
-          </div>
-        </div>
-      </section>
-
-      <section className="sheet-section">
-        <h2>Corrected draft</h2>
-        <div id="correction-output" className="draft" dangerouslySetInnerHTML={{ __html: renderCorrectedDraft(report.correction || '') }} />
-        <ul id="correction-notes-output" className="plain-list">
-          {(report.correctionNotes || []).map((note) => (
-            <li key={note}><span className="num">·</span><span>{note}</span></li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="sheet-section">
-        <h2>Model answer</h2>
-        <div id="model-answer-output" className="draft" dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(report.modelAnswer || '') }} />
-        <ul id="model-notes-output" className="plain-list">
-          {(report.modelAnswerNotes || []).map((note) => (
-            <li key={note}><span className="num">·</span><span>{note}</span></li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="sheet-section">
-        <h2>Practice plan</h2>
-        <div id="practice-output" className="stack">
-          {(report.practicePlan || []).map((item) => (
-            <article key={`${item.priority}-${item.focus}`} className="plan-block">
-              <h3>{item.priority}. {item.focus}</h3>
-              <p>{item.drill}</p>
-              <p className="next-step">{item.successSignal}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-    </article>
+      {children}
+    </section>
   );
 }
+
+function BuildSummary({ report }) {
+  return (
+    <Section id="items" title="Sentence by sentence">
+      <div className="build-sum">
+        {arr(report.buildResults).map((row) => (
+          <div key={row.item} className="b-row">
+            <span className={`data tag ${row.correct ? 'ok' : 'no'}`}>{`Item ${row.item} · ${row.correct ? 'correct' : 'not yet'}`}</span>
+            <span className="soft">{row.context}</span>
+            {!row.correct ? <span className="diff"><span className="was">{row.attemptSentence}</span><span className="now">{row.keySentence}</span></span> : <span>{row.keySentence}</span>}
+            {row.why ? <span className="soft">{row.why}</span> : null}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+const Report = forwardRef(function Report({ report, onPdf, exporting, target }, ref) {
+  const scale = report.scoreScale || { max: 9 };
+  const criteria = arr(report.traits).length ? report.traits.map((trait) => ({ ...trait, ...(report.criteria?.[trait.key] || {}) })) : Object.entries(report.criteria || {}).map(([key, value]) => ({ key, ...value }));
+  const isBand = report.mode === 'IELTS';
+  const nav = [
+    ['marks', 'Marks'], ['overview', 'Overview'],
+    ...(arr(report.buildResults).length ? [['items', 'Sentences']] : []),
+    ...(arr(report.diagnostics).length ? [['diagnosis', 'Diagnosis']] : []),
+    ...(arr(report.sentenceInsights).length ? [['clinic', 'Sentence clinic']] : []),
+    ...(report.correction ? [['corrected', 'Corrected']] : []),
+    ...(report.modelAnswer ? [['model', 'Model']] : []),
+    ...(arr(report.practicePlan).length ? [['plan', 'Practice']] : []),
+  ];
+
+  return (
+    <article className="sheet" ref={ref} id="report-content">
+      <header className="sheet-head">
+        <div className="data faint">{`${report.mode}${report.taskLabel ? ` · ${report.taskLabel}` : ''}${report.wordCount ? ` · ${report.wordCount} words` : ''}`}</div>
+        <div className="score-row">
+          <p className="score" id="score-label" aria-label={`Score ${scoreLabel(report)} out of ${scale.max}`}>{scoreLabel(report)}<small>/ {scale.max}</small></p>
+          <div className="statusbar" style={{ padding: 0, marginLeft: 'auto' }}>
+            <button type="button" className="btn quiet small" onClick={onPdf} disabled={exporting}><Download />{exporting ? 'Preparing' : 'PDF'}</button>
+          </div>
+        </div>
+        <Ruler score={report.score} max={scale.max} target={isBand ? target : undefined} label="Overall" />
+        <p className="notice" id="score-notice">{report.scoreNotice}</p>
+      </header>
+
+      <nav className="sheet-nav data" aria-label="Sheet sections">
+        {nav.map(([id, label]) => <a key={id} href={`#${id}`} onClick={(event) => { event.preventDefault(); document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>{label}</a>)}
+      </nav>
+
+      <Section id="marks" title="Marks by criterion">
+        <div className="rule-list" id="criterion-bars">
+          {criteria.map((item) => (
+            <div key={item.key} className="rule">
+              <div className="rule-top"><span>{item.label || item.key}</span><span className="val">{item.score}<span className="faint"> / {item.max}</span></span></div>
+              <Ruler score={item.score} max={item.max} label={item.label || item.key} />
+              {item.reason ? <p className="soft pretty">{item.reason}</p> : null}
+              {arr(item.evidence).length ? <ul className="soft" style={{ display: 'grid', gap: '0.25rem' }}>{item.evidence.map((quote, index) => <li key={index}>&ldquo;{String(quote).replace(/^[\s"'\u201c\u2018]+|[\s"'\u201d\u2019]+$/g, '')}&rdquo;</li>)}</ul> : null}
+              {item.nextStep ? <p><span className="data faint">Next </span>{item.nextStep}</p> : null}
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section id="overview" title="Overview" aside={<Listen text={report.overview} label="Listen" />}>
+        <p className="prose" id="overview-output">{report.overview}</p>
+        {arr(report.targetBandGap).length ? <ul className="chips" id="target-gap-output">{report.targetBandGap.map((gap, index) => <li key={index} className="chip">{gap}</li>)}</ul> : null}
+        {arr(report.topPriorities).length ? <ol className="priority" id="priority-output">{report.topPriorities.map((item, index) => <li key={index}>{item}</li>)}</ol> : null}
+        {report.encouragement ? <p className="soft">{report.encouragement}</p> : null}
+      </Section>
+
+      {arr(report.buildResults).length ? <BuildSummary report={report} /> : null}
+
+      {arr(report.diagnostics).length ? (
+        <Section id="diagnosis" title="Diagnosis">
+          <div id="diagnosis-output">
+            {report.diagnostics.map((row, index) => (
+              <div key={index} className="item">
+                <h3>{row.issue} <span className="data faint">{row.criterion}</span></h3>
+                <p className="soft"><span className="data">Cause </span>{row.rootCause}</p>
+                <p className="soft"><span className="data">Cost </span>{row.whyItMatters}</p>
+                <p><span className="data faint">Fix </span>{row.fixStrategy}</p>
+              </div>
+            ))}
+          </div>
+          <div className="cols two">
+            {arr(report.ideaInsights).length ? (
+              <div id="idea-output">
+                <h3>Ideas</h3>
+                {report.ideaInsights.map((row, index) => (
+                  <div key={index} className="item"><span className="diff"><span className="was">{row.originalIdea}</span><span className="now">{row.deeperAlternative}</span></span><p className="soft">{row.problem}</p></div>
+                ))}
+              </div>
+            ) : null}
+            {arr(report.cohesionMap).length ? (
+              <div id="cohesion-output">
+                <h3>Flow</h3>
+                {report.cohesionMap.map((row, index) => (
+                  <div key={index} className="item"><p><span className="data faint">{String(row.step).padStart(2, '0')} </span>{row.role}</p><p className="soft">{row.linkQuality}. {row.improvement}</p></div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </Section>
+      ) : null}
+
+      {arr(report.sentenceInsights).length ? (
+        <Section id="clinic" title="Sentence clinic">
+          <div id="sentence-output">
+            {report.sentenceInsights.map((row, index) => (
+              <div key={index} className="item">
+                <span className="data faint">{`Sentence ${row.sentenceNumber} · ${row.issueType}`}</span>
+                <span className="diff"><span className="was">{row.original}</span><span className="now">{row.revised}</span></span>
+                <p className="soft">{row.whyWrong} {row.principle}</p>
+              </div>
+            ))}
+          </div>
+          <div className="cols two">
+            {arr(report.vocabularyUpgrades).length ? (
+              <div id="vocab-output"><h3>Vocabulary</h3>
+                {report.vocabularyUpgrades.map((row, index) => <div key={index} className="item"><span className="diff"><span className="was">{row.original}</span><span className="now">{row.upgrade}</span></span><p className="soft">{row.reason}</p></div>)}
+              </div>
+            ) : null}
+            {arr(report.grammarPatterns).length ? (
+              <div id="grammar-output"><h3>Grammar patterns</h3>
+                {report.grammarPatterns.map((row, index) => <div key={index} className="item"><p>{row.pattern}</p><p className="soft">{row.problem}</p><p className="now" style={{ color: 'var(--good)' }}>{row.exampleFix}</p></div>)}
+              </div>
+            ) : null}
+          </div>
+        </Section>
+      ) : null}
+
+      {report.correction ? (
+        <Section id="corrected" title="Corrected draft">
+          <div className="draft" id="correction-output" dangerouslySetInnerHTML={{ __html: renderCorrectedDraft(report.correction) }} />
+          {arr(report.correctionNotes).length ? <ul className="soft" id="correction-notes-output">{report.correctionNotes.map((note, index) => <li key={index}>{note}</li>)}</ul> : null}
+        </Section>
+      ) : null}
+
+      {report.modelAnswer ? (
+        <Section id="model" title="Model answer" aside={<Listen text={report.modelAnswer} label="Listen" />}>
+          <div className="draft" id="model-answer-output" dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(report.modelAnswer) }} />
+          {arr(report.modelAnswerNotes).length ? <ul className="soft" id="model-notes-output">{report.modelAnswerNotes.map((note, index) => <li key={index}>{note}</li>)}</ul> : null}
+        </Section>
+      ) : null}
+
+      {arr(report.practicePlan).length ? (
+        <Section id="plan" title="Practice plan">
+          <div id="practice-output">
+            {report.practicePlan.map((row, index) => (
+              <div key={index} className="item">
+                <h3><span className="data faint">{String(row.priority || index + 1).padStart(2, '0')} </span>{row.focus}</h3>
+                <p>{row.drill}</p>
+                <p className="soft"><span className="data">Done when </span>{row.successSignal}</p>
+              </div>
+            ))}
+          </div>
+        </Section>
+      ) : null}
+    </article>
+  );
+});
+
+export default Report;

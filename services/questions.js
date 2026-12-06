@@ -190,7 +190,7 @@ function normalizeQuestion(raw, input) {
       if (unique.size !== tiles.length) throw new QuestionError(`${label} has duplicate tiles`);
       const prefix = String(item.prefix || '').trim();
       const suffix = String(item.suffix || '').trim();
-      const sentence = `${prefix} ${answer.join(' ')} ${suffix}`.replace(/\s+/g, ' ').trim();
+      const sentence = `${prefix} ${answer.join(' ')} ${suffix}`.replace(/\s+/g, ' ').replace(/\s+([.,;:!?])/g, '$1').trim();
       if (!/^[A-Z"']/.test(sentence)) throw new QuestionError(`${label} reply should start with a capital letter`);
       return {
         context: str(item.context, 8, 140, `${label} context`),
@@ -314,14 +314,21 @@ function verifyPrompt(input, composed) {
   const facts = composed.stimulus.visual?.facts?.join(' ') || 'none';
   return {
     name: 'Question Verifier Agent',
-    system: `You check a ${task.promptLabel} practice item for real-exam fit. Flag only real problems: grammar mistakes in the item, instructions that do not match the official format, content that is unsafe or offensive, a topic tied to one country's insider knowledge, two correct readings, a mismatch between the wording and the chart facts, or tiles that allow a second grammatical order. ${jsonRule}`,
-    user: `Item text:\n${composed.question}\n\nChart facts: ${facts}\n\nReturn JSON: {"ok":true,"issues":[""]}`,
+    system: `You check a ${task.promptLabel} practice item for real-exam fit. Report only a real, specific defect: a grammar mistake in the item, an instruction that does not match the official format, unsafe or offensive content, a topic that needs one country's insider knowledge, two correct readings, a sentence that contradicts the chart facts, or tiles that allow a second grammatical order. Every defect must quote the exact words from the item text where it occurs. Style preferences, redundancy and missing detail are not defects. If you find none, answer ok true. ${jsonRule}`,
+    user: `Item text:\n${composed.question}\n\nChart facts (computed by code, always correct): ${facts}\n\nReturn JSON: {"ok":true,"problems":[{"quote":"exact words from the item text","reason":"one short sentence"}]}`,
   };
 }
 
-function normalizeVerdict(value) {
+const squash = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// A verdict only blocks an item when it quotes words that really appear in it. A vague rejection is dropped.
+function normalizeVerdict(value, itemText = '') {
   const data = value && typeof value === 'object' ? value : {};
-  return { ok: data.ok !== false, issues: (Array.isArray(data.issues) ? data.issues : []).map(String).filter(Boolean).slice(0, 4) };
+  const haystack = squash(itemText);
+  const problems = (Array.isArray(data.problems) ? data.problems : [])
+    .map((item) => ({ quote: String(item?.quote || ''), reason: String(item?.reason || '') }))
+    .filter((item) => item.reason && squash(item.quote).length >= 4 && (!haystack || haystack.includes(squash(item.quote))));
+  return { ok: problems.length === 0, issues: problems.slice(0, 4).map((item) => `"${item.quote}": ${item.reason}`) };
 }
 
 function buildPayload(input, composed, extra = {}) {

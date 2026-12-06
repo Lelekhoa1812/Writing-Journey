@@ -3,3 +3,4 @@
 .env*.local
 node_modules/
 research_notes/**/_source/
+.DS_Store

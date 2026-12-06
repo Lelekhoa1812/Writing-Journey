@@ -1,6 +1,5 @@
 const express = require('express');
 const cors = require('cors');
-const fs = require('fs');
 const path = require('path');
 require('dotenv').config();
 
@@ -106,10 +105,8 @@ app.get('/catalog', (req, res) => {
 });
 
 const clientDist = path.join(__dirname, 'client', 'dist');
-const staticRoot = fs.existsSync(path.join(clientDist, 'index.html'))
-  ? clientDist
-  : path.join(__dirname, 'public');
-app.use(express.static(staticRoot));
+app.use(express.static(clientDist));
+app.get('/', (req, res) => res.status(503).type('text').send('The client is not built. Run npm run build.'));
 
 app.post('/evaluate', identify, limited('evaluate'), async (req, res) => {
   try {

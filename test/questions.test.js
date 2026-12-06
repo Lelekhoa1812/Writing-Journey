@@ -123,3 +123,31 @@ test('chart facts are stored server-side and feed the evaluator', async () => {
   );
   assert.ok(seen.slice(1).some((user) => user.includes(saved.stimulus.visual.facts[0])), 'trusted chart facts reach the examiner');
 });
+
+test('a verdict blocks an item only when it quotes words that appear in it', () => {
+  const text = 'The line graph below shows weekly internet use in one country.';
+  assert.equal(questions.normalizeVerdict({ ok: false, problems: [{ quote: 'invented words', reason: 'bad' }] }, text).ok, true);
+  assert.equal(questions.normalizeVerdict({ ok: false, issues: ['vague complaint'] }, text).ok, true);
+  const real = questions.normalizeVerdict({ ok: false, problems: [{ quote: 'weekly internet use', reason: 'ambiguous unit' }] }, text);
+  assert.equal(real.ok, false);
+  assert.match(real.issues[0], /ambiguous unit/);
+  assert.equal(questions.normalizeVerdict({ ok: true, problems: [] }, text).ok, true);
+});
+
+test('a flagged item needs the large model to agree before it is replaced', async () => {
+  const models = [];
+  const passage = Array.from({ length: 15 }, (_, i) => `Renewable energy project number ${i} reduced costs for several towns and changed how people use power at home.`).join(' ');
+  const generated = await generateQuestion(
+    { mode: 'PTE', track: 'academic', part: '1' },
+    {
+      client: {}, model: 'big', slm: 'small',
+      callModel: async ({ model, user }) => {
+        models.push(model);
+        if (/Item text:/.test(user)) return model === 'small' ? '{"ok":false,"problems":[{"quote":"Read the passage","reason":"vague"}]}' : '{"ok":true,"problems":[]}';
+        return JSON.stringify({ sourceText: passage });
+      },
+    },
+  );
+  assert.ok(models.includes('big'), 'the large model was consulted');
+  assert.equal(generated.verified.fallback, false);
+});

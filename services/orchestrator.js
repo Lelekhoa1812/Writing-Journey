@@ -231,7 +231,7 @@ async function evaluateBuild(payload, options, config, client) {
       context: item.context,
       correct,
       attempt: attempt.join(' '),
-      attemptSentence: `${item.prefix} ${attempt.join(' ')} ${item.suffix}`.replace(/\s+/g, ' ').trim(),
+      attemptSentence: `${item.prefix} ${attempt.join(' ')} ${item.suffix}`.replace(/\s+/g, ' ').replace(/\s+([.,;:!?])/g, '$1').trim(),
       keySentence: item.sentence,
     };
   });
@@ -443,11 +443,12 @@ async function generateQuestion(payload, options = {}) {
       composed = candidate;
       break;
     }
-    const check = await runJsonAgent({
+    // Two keys. The fast model reads every item. Only when it objects does the large model decide.
+    const verify = (model) => runJsonAgent({
       client,
-      model: config.slm,
+      model,
       ...questions.verifyPrompt(input, candidate),
-      validate: questions.normalizeVerdict,
+      validate: (raw) => questions.normalizeVerdict(raw, candidate.question),
       fallback: () => ({ ok: true, issues: [] }),
       timeoutMs: config.timeoutMs,
       maxTokens: 600,
@@ -455,7 +456,12 @@ async function generateQuestion(payload, options = {}) {
       maxRetries: 1,
       callModel: options.callModel,
     });
+    let check = await verify(config.slm);
     traces.push(check.trace);
+    if (!check.data.ok) {
+      check = await verify(config.model);
+      traces.push(check.trace);
+    }
     verdict = check.data;
     if (verdict.ok) composed = candidate;
   }

@@ -1,70 +1,57 @@
 # Writing Journey
 
-Writing Journey marks an IELTS or PTE writing draft. You get a practice score, the evidence behind each criterion, a corrected script, a model answer, and the next drill.
-
----
+Writing Journey is a practice desk for the writing sections of four English exams: **IELTS** (Academic and General Training), **PTE** (Academic and Core), **TOEFL iBT** (2026 format) and **TOEIC Writing**. It generates exam-format prompts, marks a draft against the published criteria, returns a corrected draft and a practice plan, reads results aloud, and keeps a tutor chat that remembers you.
 
 **APP** [Live Demo](https://writer-three-mocha.vercel.app)
 
-## What you can do
+## What it does
 
-- **Read the mark.** The practice band and each criterion sit on one sheet, with the reason under the score.
-- **See the repair.** A wrong phrase stays in the script, struck through, with the replacement beside it.
-- **Compare and practise.** Read a model answer for the same task, then follow a drill with a clear success check.
-- **Use both exams.** IELTS Part 1 and Part 2, and PTE Summarize Written Text and Write Essay. Part 1 can include a question image.
-- **Keep the draft and the mark in view.** The script stays on the left. The mark sheet stays on the right.
+- **Exam-faithful prompts.** Each task is generated in its official wording and structure. IELTS Academic Task 1 ships a chart drawn by the server from validated data, with the facts computed by code. TOEFL Build a Sentence is a tile builder that code grades against a keyed sentence. TOEIC and PTE items follow the published formats.
+- **Marking that matches each exam.** IELTS: four whole-band criteria, mean rounded to a half band. PTE: trait points that add up, with the Content and Form gates and the word-count rules. TOEFL and TOEIC: a single holistic rating on the published task scale. Scores are practice estimates. The desk never invents a conversion the exam owners do not publish (the TOEFL 1 to 6 band, the TOEIC 0 to 200 score, the PTE 10 to 90 score).
+- **A panel of specialist agents.** Input analysis, examiner, diagnosis, correction, model answer, learning plan and synthesis run as separate agents with strict JSON contracts. Code measures word and sentence counts. Models never recount.
+- **A tutor with bounded memory.** The chat keeps a sliding window of recent turns, folds older turns into a rolling summary, recalls past marks and remembered facts, and calls tools for rules, rubrics, word counts and draft checks. The side button drags anywhere and moves with the arrow keys.
+- **Read aloud.** Fish Audio speech for prompts, results and chat replies.
+
+The research behind the exam model is in `reports/TOEFL TOEIC IELTS PTE writing scoring.md`, with sources and notes in `research_notes/`.
 
 ## Configuration
 
-The app calls NVIDIA NIM at `https://integrate.api.nvidia.com/v1`.
+Copy `.env.example` to `.env`.
 
-Set `NVIDIA_NIM_API_KEY_1` through `NVIDIA_NIM_API_KEY_9` in `.env`.
-You can also set `NVIDIA_NIM_API_KEYS` as a comma-separated list. Those keys load first.
+| Variable | Purpose |
+|---|---|
+| `NVIDIA_NIM_API_KEY_1` to `_9` | Model access. The pool rotates keys and paces each at 30 requests a minute. |
+| `FISH_AUDIO_API_KEY_1` to `_9` | Speech. The free `s3-pro-free` model is the default. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Chat window, summary and rate limits. |
+| `NEON_POSTGRES_URL` | Learners, attempts, memories and generated questions. |
 
-The pool rotates keys and keeps a 30 request per minute pace on each key.
-A bad key is paused for 10 minutes.
-A failed model moves to the end of the chain for 2 minutes.
-Scoring uses `nvidia/nemotron-3-ultra-550b-a55b`.
-Short agents use `poolside/laguna-xs-2.1`.
-Chart images use `nvidia/nemotron-3.5-super-vl-120b-a12b`.
-Thinking is off. JSON agents request `response_format: json_object`.
-The service streams from NIM and assembles the reply before it returns JSON.
-Prefix cache hits show up as `cachedTokens` on each agent trace.
+Every store falls back to in-process memory when its variables are absent, so the app and the tests run with no credentials. `GET /health` reports key counts and which stores are connected, and never prints a secret.
 
-Check `GET /health` for the key count. The response does not include key values.
+## Run it
 
-## How it works
+```bash
+npm install
+npm run build   # builds the client into client/dist
+npm start       # http://localhost:3000
+npm test
+```
 
-1. Choose the exam, the target, and the writing task.
-2. Paste the question and the draft. Add a question image or a planning note if you need one.
-3. Mark the draft. Read the sheet, the corrected script, the model, and the practice plan.
+For client work, run `npm start` and `npm --prefix client run dev`.
 
----
+## Routes
 
-**The desk**
+| Route | Use |
+|---|---|
+| `GET /catalog` | Exams, tracks and tasks for the interface. |
+| `POST /generate-question` | A validated, format-checked prompt. |
+| `POST /evaluate` | A mark sheet. Build a Sentence sends `answers` and a `questionId`. |
+| `POST /chat-assist` | One tutor turn. |
+| `POST /chat-reset` | Clear one chat session. |
+| `POST /tts` | MP3 speech for up to 1,500 characters. |
+| `DELETE /memory` | Erase everything remembered about the caller. |
 
-<img src="imgsrc/demo1.png" alt="The writing desk and the mark sheet" width="720"/>
+The learner id is an httpOnly cookie. Requests are rate limited per learner and per address. Answer keys for Build a Sentence never leave the server.
 
-**Planning notes**
+## Design
 
-<img src="imgsrc/demo2.png" alt="Planning notes beside the mark sheet" width="720"/>
-
-**Criterion evidence**
-
-<img src="imgsrc/demo3.png" alt="Criterion evidence on the mark sheet" width="720"/>
-
-**Corrected draft**
-
-<img src="imgsrc/demo4.png" alt="Corrected draft with struck errors and replacements" width="720"/>
-
-**Model answer**
-
-<img src="imgsrc/demo5.png" alt="Model answer and practice plan" width="720"/>
-
-**Exam timer**
-
-<img src="imgsrc/demo6.png" alt="Exam timer set to 40 minutes" width="720"/>
-
-**Writing assistant**
-
-<img src="imgsrc/demo7.png" alt="Writing assistant open over the mark sheet" width="720"/>
+The interface is a monochrome desk: black or paper, hairline rules, square corners, a dot grid, Inter and JetBrains Mono. Scores sit on a measuring rule. Motion respects `prefers-reduced-motion`.
