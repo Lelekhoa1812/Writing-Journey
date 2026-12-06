@@ -607,7 +607,7 @@ function buildValidatorPrompt({ scene, keywords }) {
   return {
     name: 'Picture Validator Agent',
     system: `You check one photograph for a TOEIC Writing practice item: "Write ONE sentence that is based on the picture", using two given words. Look only at the image. Describe what is visible, not what the item text says. Blocking problems are: a watermark, a readable logo or brand, prominent text, a collage, a screenshot or diagram, a drawing or render, or distress. Extra people, objects or background details are NOT problems, and a scene detail that is not visible is not a reason to reject when the setting and main activity match. ${JSON_RULE}`,
-    user: `The item's scene: ${scene}\nKey words: ${keywords[0]} / ${keywords[1]}\n\nReturn JSON: {"fits": true or false (clear, realistic, suitable for describing), "quality": 1 to 5, "issues": ["short problem", ...], "alt": "one sentence of alt text describing only what is visible", "description": "25 to 50 words describing the picture", "sceneMatch": true if the picture shows the scene's setting and main activity, "keywords": [{"word": "${keywords[0]}", "sensible": true if a learner can naturally use it in a sentence about this picture}, {"word": "${keywords[1]}", "sensible": ...}], "people": number of people visible, "watermark": true if a watermark is visible, "logo": true if a logo or brand is prominent, "readableText": true if readable text is prominent, "collage": true if several photos are combined, "screenshot": true if it is a screenshot or a diagram, "illustration": true if it is a drawing, cartoon or render, "distressing": true if it shows violence, injury or distress}`,
+    user: `Search scene (a loose guide only): ${scene}\n\nThe item will be rebuilt around whatever the picture really shows, so judge the picture itself. Return JSON: {"fits": true or false (clear, realistic, suitable for describing), "quality": 1 to 5, "issues": ["short problem", ...], "alt": "one sentence of alt text describing only what is visible", "description": "25 to 50 words describing the picture: who is where, what they are doing, objects visible", "sceneMatch": true if the picture shows broadly the same kind of everyday setting or activity as the search scene (it need not match every detail), "suggestedKeywords": ["word or phrase 1", "word or phrase 2"] (two different kinds, for example a noun phrase and a verb or conjunction, both visible in or natural for this picture, 1 to 3 words each), "keywords": [{"word": "${keywords[0]}", "sensible": true if a learner can naturally use it in a sentence about this picture}, {"word": "${keywords[1]}", "sensible": ...}], "people": number of people visible, "watermark": true if a watermark is visible, "logo": true if a logo or brand is prominent, "readableText": true if readable text is prominent, "collage": true if several photos are combined, "screenshot": true if it is a screenshot or a diagram, "illustration": true if it is a drawing, cartoon or render, "distressing": true if it shows violence, injury or distress}`,
   };
 }
 
@@ -628,7 +628,11 @@ function normaliseValidation(raw, keywords = []) {
   // Soft preferences: a clear, on-scene photo may pass with a weaker keyword match or a quality of 3.
   const sceneOk = data.sceneMatch === true;
   const qualityOk = quality >= 3 && (data.fits === true || quality >= 4);
-  const keywordsOk = keywordOk || quality >= 4;
+  // The item is rebuilt around the picture, so the generator's key words no longer gate acceptance. The picture
+  // must instead supply two usable, different key words of its own.
+  const suggested = (Array.isArray(data.suggestedKeywords) ? data.suggestedKeywords : []).map((item) => clampText(item, 28)).filter(Boolean);
+  const suggestedKeywords = suggested.length === 2 && suggested[0].toLowerCase() !== suggested[1].toLowerCase() ? suggested : [];
+  const keywordsOk = suggestedKeywords.length === 2;
   const accept = blocked.length === 0 && sceneOk && qualityOk && keywordsOk && alt.length >= 10;
   // Failed checks, one code each, so the trial can count rejections by reason.
   const failed = [
@@ -648,6 +652,7 @@ function normaliseValidation(raw, keywords = []) {
     description: clampText(data.description, 400),
     sceneMatch: data.sceneMatch === true,
     keywordOk,
+    suggestedKeywords,
     people: Math.max(0, Math.min(50, Math.round(Number(data.people)) || 0)),
   };
 }
@@ -775,6 +780,7 @@ async function checkCandidate(candidate, ctx) {
       upstream: full.finalUrl,
       alt: verdict.data.alt,
       description: verdict.data.description,
+      keywords: verdict.data.suggestedKeywords,
       creator: candidate.creator || '',
       licence: candidate.licence,
       licenceUrl: candidate.licenceUrl || '',
@@ -788,6 +794,11 @@ async function checkCandidate(candidate, ctx) {
       createdAt: new Date().toISOString(),
     },
   };
+}
+
+// A stable identity for a photo across searches: its page on the provider, else its file URL.
+function pictureKey(item) {
+  return String(item.sourceUrl || item.upstream || item.url || '').slice(0, 120);
 }
 
 function queryKey(query) {
@@ -865,6 +876,9 @@ async function findPictureImage(options = {}) {
   };
   const queries = expandQueries(cleanQueries(options.queries, options.scene));
   const tried = new Set();
+  // Pictures used lately are skipped, so back-to-back items do not show the same photo.
+  const avoid = new Set((options.avoid || []).map(String));
+  const seenBefore = (candidate) => avoid.has(pictureKey(candidate));
   const reasons = [];
   let validated = 0;
   const overBudget = () => now() - started > budgetMs;
@@ -873,13 +887,13 @@ async function findPictureImage(options = {}) {
   for (const query of queries) {
     if (validated >= maxValidate || overBudget()) break;
     const cached = await cachedCandidate(query).catch(() => null);
-    if (!cached || tried.has(String(cached.url))) continue;
+    if (!cached || tried.has(String(cached.url)) || seenBefore(cached)) continue;
     tried.add(String(cached.url));
     validated += 1;
     const outcome = eligible(cached) ? await checkCandidate(cached, { ...ctxBase, query }) : { reason: 'cached picture no longer eligible' };
     if (outcome.record && (await store.saveImage(outcome.record, outcome.blob))) {
       await store.rememberImageQuery(queryKey(query), outcome.record.id);
-      return { image: publicImage(outcome.record), reason: '' };
+      return { image: publicImage(outcome.record), picture: { scene: outcome.record.description, keywords: outcome.record.keywords, key: pictureKey(outcome.record) }, reason: '' };
     }
     reasons.push(outcome.reason);
   }
@@ -901,7 +915,7 @@ async function findPictureImage(options = {}) {
   const eligibleQueries = new Set();
   ranked.forEach(({ candidate, query }) => {
     const key = String(candidate.url || '');
-    if (!eligible(candidate) || tried.has(key)) return;
+    if (!eligible(candidate) || tried.has(key) || seenBefore(candidate)) return;
     tried.add(key);
     eligibleQueries.add(query);
     const sizeKey = `${candidate.width}x${candidate.height}:${String(candidate.title || '').toLowerCase()}`;
@@ -919,7 +933,7 @@ async function findPictureImage(options = {}) {
       const hit = outcomes[hitIndex];
       if (await store.saveImage(hit.record, hit.blob)) {
         await store.rememberImageQuery(queryKey(batch[hitIndex].query), hit.record.id);
-        return { image: publicImage(hit.record), reason: '' };
+        return { image: publicImage(hit.record), picture: { scene: hit.record.description, keywords: hit.record.keywords, key: pictureKey(hit.record) }, reason: '' };
       }
       reasons.push(`${hit.record.provider}: could not store the picture`);
       continue;

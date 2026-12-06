@@ -250,7 +250,7 @@ function normalizeQuestion(raw, input) {
     const keywords = list(raw.keywords, 2, 2, 'keywords').map((item, index) => str(item, 1, 28, `keyword ${index + 1}`));
     if (keywords[0].toLowerCase() === keywords[1].toLowerCase()) throw new QuestionError('keywords must differ');
     const scene = words(raw.scene, 20, 60, 'scene');
-    out.question = `Directions: Write ONE sentence that is based on the picture. Use the TWO words or phrases given. You can change the forms of the words and you can use them in any order.\n\nPicture (described): ${scene}\n\nWords: ${keywords.join(' / ')}`;
+    out.question = pictureQuestionText(scene, keywords);
     out.stimulus.scene = scene;
     out.stimulus.keywords = keywords;
     // Search queries for a real photo. They stay server-side (publicStimulus removes them).
@@ -280,6 +280,11 @@ function normalizeQuestion(raw, input) {
 }
 
 // ── Reviewed fallbacks ──────────────────────────────────────────────────────
+
+// The TOEIC picture item text. Also used to rebuild an item around a real photo once one is found.
+function pictureQuestionText(scene, keywords) {
+  return `Directions: Write ONE sentence that is based on the picture. Use the TWO words or phrases given. You can change the forms of the words and you can use them in any order.\n\nPicture (described): ${scene}\n\nWords: ${keywords.join(' / ')}`;
+}
 
 function fallbackRaw(input) {
   const mode = normalizeMode(input.mode);
@@ -376,6 +381,7 @@ function buildPayload(input, composed, extra = {}) {
 }
 
 module.exports = {
+  pictureQuestionText,
   QuestionError,
   buildPayload,
   buildQuestionPrompt,

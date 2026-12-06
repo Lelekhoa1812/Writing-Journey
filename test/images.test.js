@@ -91,6 +91,7 @@ const acceptJson = (over = {}) => JSON.stringify({
   alt: 'A passenger hands a passport to a check-in agent at a busy counter',
   description: 'Two people stand at an airport counter while one hands over a passport.',
   sceneMatch: true,
+  suggestedKeywords: ['passport', 'while'],
   keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: true }],
   people: 2,
   watermark: false,
@@ -245,16 +246,18 @@ test('the aspect and size rule: long side 800 px or more, between 1:1.2 portrait
 test('validation accepts only a fully passing verdict and reports blocked content', () => {
   const kw = ['passport', 'while'];
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson()), kw).accept, true);
-  // Soft checks: quality 3 passes when the photo fits, and a weak keyword match passes at quality 4 or more.
+  // Picture first: the generator's key words no longer gate acceptance, the picture must supply its own two.
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3 })), kw).accept, true);
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 2 })), kw).accept, false);
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3, fits: false })), kw).accept, false);
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ fits: false })), kw).accept, true);
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ sceneMatch: false })), kw).accept, false);
-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3, keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw).accept, false);
-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 4, keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw).accept, true);
-  const weak = images.normaliseValidation(JSON.parse(acceptJson({ quality: 3, keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw);
-  assert.deepEqual(weak.failed, ['keyword:not_sensible']);
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ keywords: [{ word: 'passport', sensible: false }, { word: 'while', sensible: false }] })), kw).accept, true);
+  const noKeywords = images.normaliseValidation(JSON.parse(acceptJson({ suggestedKeywords: [] })), kw);
+  assert.equal(noKeywords.accept, false);
+  assert.deepEqual(noKeywords.failed, ['keyword:not_sensible']);
+  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ suggestedKeywords: ['same', 'Same'] })), kw).accept, false);
+  assert.deepEqual(images.normaliseValidation(JSON.parse(acceptJson({ suggestedKeywords: ['boarding pass', 'before'] })), kw).suggestedKeywords, ['boarding pass', 'before']);
   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ readableText: true })), kw).accept, false);
   assert.ok(images.normaliseValidation(JSON.parse(acceptJson({ readableText: true })), kw).failed.includes('hard:readableText'));
   const watermarked = images.normaliseValidation(JSON.parse(acceptJson({ watermark: true })), kw);
@@ -351,6 +354,28 @@ test('the pipeline validates a candidate and returns a public record without the
   assert.equal(record.upstream, 'https://upload.example.org/a.png');
 });
 
+test('pictures used lately are skipped, and the next best candidate is chosen', async () => {
+  const used = cand({ url: 'https://u.example.org/used.png', title: 'Orchard used', sourceUrl: 'https://src.example.org/used' });
+  const other = cand({ url: 'https://u.example.org/other.png', title: 'Orchard other', sourceUrl: 'https://src.example.org/other' });
+  const search = { name: 'Fake', search: async () => [used, other] };
+  const run = (avoid) => images.findPictureImage({
+    queries: ['orchard apples basket recent avoid'],
+    scene: 'Apples in a basket.',
+    keywords: ['orchard', 'while'],
+    providers: [search],
+    transport: serve('image/png', pngFixture(1200, 800)),
+    callModel: async () => acceptJson(),
+    avoid,
+  });
+  const fresh = await run([]);
+  assert.equal(fresh.picture.key, 'https://src.example.org/used');
+  const skipped = await run([fresh.picture.key]);
+  assert.ok(skipped.image, skipped.reason);
+  assert.equal(skipped.picture.key, 'https://src.example.org/other');
+  const none = await run(['https://src.example.org/used', 'https://src.example.org/other']);
+  assert.equal(none.image, null);
+});
+
 test('when no candidate passes, the result says why and makes no image', async () => {
   let calls = 0;
   const result = await images.findPictureImage({
@@ -437,7 +462,9 @@ test('a TOEIC picture item carries the validated image, and a failed image keeps
   const { generateQuestion } = require('../services/orchestrator');
   const scene = 'Two people in business clothes stand at a counter in a busy airport terminal. One of them is handing a passport to a staff member while a suitcase rests beside the counter.';
   const question = JSON.stringify({ scene, keywords: ['passport', 'while'], imageQueries: ['passenger handing passport at airport check-in counter'] });
-  const callModel = async ({ images: sent }) => (sent && sent.length ? acceptJson() : question);
+  // The picture decides the item: its own description and key words replace the generator's.
+  const pictureScene = 'A cyclist in a bright jacket waits at a crossing in a quiet street while a delivery van passes slowly and a woman with a shopping bag looks on.';
+  const callModel = async ({ images: sent }) => (sent && sent.length ? acceptJson({ description: pictureScene, suggestedKeywords: ['cyclist', 'while'] }) : question);
 
   const withImage = await generateQuestion({ mode: 'TOEIC', part: '1' }, {
     client: {}, slm: 'small', skipVerify: true, callModel,
@@ -447,6 +474,9 @@ test('a TOEIC picture item carries the validated image, and a failed image keeps
   assert.equal(withImage.stimulus.image.provider, 'Fake');
   assert.equal(withImage.stimulus.imageQueries, undefined, 'queries stay server-side');
   assert.equal(withImage.verified.image.found, true);
+  assert.ok(withImage.question.includes(pictureScene), 'the question text describes the picture that is shown');
+  assert.ok(withImage.question.includes('cyclist / while'));
+  assert.ok(!withImage.question.includes('passport'), 'the generator scene is gone');
 
   const failing = await generateQuestion({ mode: 'TOEIC', part: '1' }, {
     client: {}, slm: 'small', skipVerify: true,

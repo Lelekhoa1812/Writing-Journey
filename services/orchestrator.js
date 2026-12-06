@@ -505,9 +505,19 @@ async function generateQuestion(payload, options = {}) {
       maxValidate: Number(process.env.WJ_IMAGE_MAX_VALIDATE || 12),
       parallel: Number(process.env.WJ_IMAGE_PARALLEL || 4),
       onEvent: options.onImageEvent,
+      avoid: await store.recentThemes('pictures'),
     });
     if (found.image) {
+      if (found.picture?.key) await store.pushThemes('pictures', [found.picture.key]);
       composed.stimulus.image = found.image;
+      // Picture first: the description and key words come from the photo that was chosen, so the text the
+      // learner and the grader see always matches the picture on screen.
+      const sceneWords = String(found.picture?.scene || '').trim().split(/\s+/).filter(Boolean);
+      if (found.picture && sceneWords.length >= 15 && Array.isArray(found.picture.keywords) && found.picture.keywords.length === 2) {
+        composed.stimulus.scene = sceneWords.slice(0, 60).join(' ');
+        composed.stimulus.keywords = found.picture.keywords;
+        composed.question = questions.pictureQuestionText(composed.stimulus.scene, composed.stimulus.keywords);
+      }
       imageStatus = { found: true, reason: '' };
     } else {
       imageStatus = { found: false, reason: found.reason };

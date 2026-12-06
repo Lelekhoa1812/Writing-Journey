@@ -55,15 +55,21 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [x] Questions are also cached in Redis, so a Build set stays markable while Postgres is down.
 - [ ] README screenshots replaced for the new UI.
 
-### Product round 2 (user requests, in flight)
-Each item runs in its own worktree branch; the lead merges, rebuilds `client/dist`, tests, pushes and deploys.
-- [ ] Task names fit on one line on every screen and width (audit table before and after; layout first, short display label only if needed).
-- [ ] Reshape the logo as a clear pen nib, legible at 16 px.
-- [ ] Copy changes: Planner note, Scored by specialist agent with official grading standards, Question Generator, Prompt my own question, Generate a question, My Answer.
-- [ ] Rebrand Writing Journey to Writer project-wide. `wj` storage identifiers (localStorage, Redis, Postgres, cookie) keep their prefix so learner data is not orphaned.
-- [ ] Picture tasks get a real, validated, licensed photo: Openverse, Wikimedia Commons, DuckDuckGo (licence-filtered only by default), SSRF-safe fetch, vision-model validation, text fallback.
-- [ ] Collapsible left panel, persisted.
-- [ ] PDF export: prove the root cause of "The PDF could not be built", then rebuild the report PDF to professional quality (embedded Unicode fonts, structure, footer), with a graceful fallback.
+### Product round 2 (user requests, shipped)
+Each item ran in its own worktree branch; the lead merged, rebuilt `client/dist`, tested, pushed and deployed.
+- [x] Task names fit on one line on every screen and width (title spans the row, time label on row 2).
+- [x] Logo reshaped as a pen nib with an amber dot; favicon set at 16, 32 and 180 px.
+- [x] Copy changes: Planner note, Scored by a specialist agent against official grading standards, Question Generator, Prompt my own question, Generate a question, My Answer.
+- [x] Rebrand Writing Journey to Writer project-wide. `wj` storage identifiers (localStorage, Redis, Postgres, cookie) keep their prefix so learner data is not orphaned.
+- [x] Picture tasks get a real, validated, licensed photo (Pixabay with a 9-key pool, Openverse, Wikimedia Commons; DuckDuckGo only when licence-filtered). SSRF-safe fetch, vision validation, text fallback. Pixabay bytes are stored on our side (terms forbid hotlinking), searches cached 24 h.
+- [x] Collapsible left panel, persisted (`wj-panel-collapsed`, Ctrl/Cmd+\\).
+- [x] PDF export rebuilt client-side (jsPDF, embedded Inter). Root cause of the original error was not proven; real-user verification still open.
+
+#### Picture tuning (this round)
+- Picture-first redesign: the validator accepts any clear, safe, real everyday photo and derives the scene and the two key words from it; the item text is rebuilt from that. Live hit rate 95% (19 of 20 scenes, four runs), against 55 to 70% when the picture had to match a generated scene. Hit rate is noisy: the same configuration measured 55 to 85% across runs, so differences under about 15 points are not evidence.
+- Rejected: a two-check validator (scene match, then key-word fit). Hit rate fell to 40 to 45% and its precision labels were made by the same model family.
+- Quality sample, 12 live items viewed by eye: 12 of 12 pictures match their description and key words. Weak spots: 4 of 12 are very dark or black and white (bicycle shop, bus shelter at night, subway platform, chestnut seller). One photo appeared twice in a burst of 12 parallel requests; fixed with a recent-picture ring (`avoid`, last 14 pictures).
+- Open: reject very dark or monochrome photos (needs its own benchmark because hit rate noise is large). Add the Pixabay keys to Vercel production, otherwise production uses Openverse and Wikimedia only.
 
 ## Evidence base
 
