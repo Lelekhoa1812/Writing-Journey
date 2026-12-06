@@ -20,6 +20,13 @@ test.beforeEach(() => store.resetStore());
 
 const post = (path, body, headers = {}) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
+test('read aloud rejects text over the service limit instead of cutting it silently', async () => {
+  const { MAX_CHARS } = require('../services/tts');
+  const response = await post('/tts', { text: 'a'.repeat(MAX_CHARS + 1) });
+  assert.equal(response.status, 413);
+  assert.match((await response.json()).error, new RegExp(String(MAX_CHARS)));
+});
+
 test('health reports memory backends and TTS keys without exposing secrets', async () => {
   const body = await (await fetch(`${base}/health`)).json();
   assert.equal(body.memory.redis, false);

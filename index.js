@@ -6,7 +6,7 @@ require('dotenv').config();
 const { assistChat, evaluateWriting, generateQuestion } = require('./services/orchestrator');
 const { loadNimKeys } = require('./services/nimClient');
 const { publicCatalog } = require('./services/examConfig');
-const { loadFishKeys, synthesize } = require('./services/tts');
+const { loadFishKeys, synthesize, MAX_CHARS: TTS_MAX_CHARS } = require('./services/tts');
 const store = require('./services/store');
 const { fetchImage } = require('./services/images');
 
@@ -181,7 +181,7 @@ app.post('/tts', deadline(90000), identify, limited('tts'), async (req, res) => 
   try {
     const text = String(req.body?.text || '');
     if (!text.trim()) return res.status(400).json({ error: 'Text is required.' });
-    if (text.length > LIMITS.tts * 4) return res.status(413).json({ error: 'That text is too long to read aloud.' });
+    if (text.length > TTS_MAX_CHARS) return res.status(413).json({ error: `That text is too long to read aloud. The limit is ${TTS_MAX_CHARS} characters.` });
     const { audio, chunks, chars } = await synthesize(text);
     res.set({
       'Content-Type': 'audio/mpeg',

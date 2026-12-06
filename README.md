@@ -185,7 +185,7 @@ The app is set up for Vercel.
 - Run `npm run build` before deploying so that `client/dist` exists. `vercel.json` sets no build command, so check the build command in the Vercel project settings.
 - Add the variables from [Configuration](#configuration) in the Vercel project settings, for the environments you use. Do not put secrets in `vercel.json` or the repository.
 - Node 22.x is required (`engines` in `package.json`).
-- `/evaluate`, `/generate-question` and `/chat-assist` wait up to 270 seconds. `vercel.json` sets no `maxDuration`, so check the function duration limit for your Vercel plan.
+- `/evaluate`, `/generate-question` and `/chat-assist` wait up to 270 seconds. `vercel.json` sets `maxDuration` to 300 seconds for the API function, so the plan must allow at least that.
 - `.vercel/` holds the local project link and is git-ignored.
 
 ## Design
