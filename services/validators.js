@@ -1,5 +1,5 @@
 const { coerceArray, coerceString } = require('./jsonUtils');
-const { getExamConfig, getTraits } = require('./examConfig');
+const { getTaskConfig } = require('./examConfig');
 const { CRITERIA, roundToHalf } = require('./score');
 
 function requireObject(value, label) {
@@ -35,14 +35,15 @@ function clampTrait(raw, max) {
 
 function normalizeExaminer(value, mode = 'IELTS', facts = {}) {
   const data = requireObject(value, 'examiner');
-  const config = getExamConfig(mode);
-  const traits = facts.traits || getTraits(mode, facts.part || '2');
+  const task = getTaskConfig(mode, facts.part || '2', facts.track);
+  const traits = facts.traits || task.traits;
   const criteria = {};
   traits.forEach((trait) => {
     const item = data.criteria?.[trait.key] || data[trait.key] || {};
-    const raw = item.score ?? data[trait.key];
+    const raw = item.score ?? data[trait.key] ?? (traits.length === 1 ? data.score : undefined);
+    // IELTS criteria are judged against whole-band descriptors. Every other scale is an integer.
     criteria[trait.key] = {
-      score: config.mode === 'IELTS' ? roundToHalf(raw) : clampTrait(raw, trait.max),
+      score: clampTrait(raw, trait.max),
       max: trait.max,
       label: trait.label,
       reason: coerceString(item.reason ?? data[`${trait.key}_reason`], 'No reason supplied.'),
@@ -50,30 +51,46 @@ function normalizeExaminer(value, mode = 'IELTS', facts = {}) {
       nextStep: coerceString(item.nextStep, 'Focus on making this criterion more precise.'),
     };
   });
-  if (config.mode === 'IELTS' && criteria.TR && facts.wordCount && !facts.belowMinimum) {
-    const reason = criteria.TR.reason || '';
-    if (/under the required|below the .{0,40}minimum|short of the|fewer than \d+ words|under the \d+-word/i.test(reason)) {
-      criteria.TR.reason = `The draft has ${facts.wordCount} words, so length meets the minimum and is not a penalty. ${reason}`;
+
+  if (task.scoring === 'band') {
+    if (facts.veryShort) {
+      traits.forEach((trait) => {
+        criteria[trait.key].score = Math.min(criteria[trait.key].score, 1);
+        criteria[trait.key].reason = `A response of 20 words or fewer is rated Band 1. ${criteria[trait.key].reason}`;
+      });
+    }
+    if (criteria.TR && facts.wordCount && !facts.belowMinimum) {
+      const reason = criteria.TR.reason || '';
+      const falseLength = /under the required|below the .{0,40}minimum|short of the|fewer than \d+ words|under the \d+-word/i;
+      if (falseLength.test(reason)) {
+        // Drop every sentence that claims a length shortfall. Code measured the words; the model did not.
+        const kept = (reason.match(/[^.!?]+[.!?]*\s*/g) || []).filter((part) => !falseLength.test(part)).join('').trim();
+        criteria.TR.reason = `The draft has ${facts.wordCount} words, so length meets the minimum and is not a penalty.${kept ? ` ${kept}` : ''}`;
+      }
     }
   }
-  if (config.mode === 'PTE' && facts.hardZero) {
-    traits.forEach((trait) => {
-      criteria[trait.key].score = 0;
-      if (trait.key === 'Form') criteria[trait.key].reason = facts.formReason || criteria[trait.key].reason;
-    });
-  } else if (config.mode === 'PTE' && facts.formCap != null && criteria.Form) {
-    criteria.Form.score = Math.min(criteria.Form.score, facts.formCap);
-    if (facts.formReason) criteria.Form.reason = facts.formReason;
-  }
-  if (config.mode === 'PTE' && (criteria.Content?.score === 0 || criteria.Form?.score === 0)) {
-    const gate = criteria.Content?.score === 0 ? 'Content is 0' : 'Form is 0';
-    traits.forEach((trait) => {
-      if (trait.key === 'Content' || trait.key === 'Form') return;
-      criteria[trait.key].score = 0;
-      const prior = criteria[trait.key].reason;
-      const note = `${gate}, so this trait adds no points.`;
-      criteria[trait.key].reason = prior && prior !== 'No reason supplied.' ? `${note} ${prior}` : note;
-    });
+
+  if (task.scoring === 'gated-sum') {
+    if (facts.hardZero && criteria.Form) {
+      criteria.Form.score = 0;
+      criteria.Form.reason = facts.formReason || criteria.Form.reason;
+    } else if (facts.formCap != null && criteria.Form) {
+      criteria.Form.score = Math.min(criteria.Form.score, facts.formCap);
+      if (facts.formReason) criteria.Form.reason = facts.formReason;
+    }
+    if (criteria.Content?.score === 0 || criteria.Form?.score === 0) {
+      const gate = criteria.Content?.score === 0 ? 'Content is 0' : 'Form is 0';
+      traits.forEach((trait) => {
+        if (trait.key === 'Content' && gate === 'Form is 0') {
+          criteria.Content.reason = `Form is 0, so the whole item scores 0 whatever the content. ${criteria.Content.reason}`;
+        }
+        if (trait.key === 'Content' || trait.key === 'Form') return;
+        criteria[trait.key].score = 0;
+        const prior = criteria[trait.key].reason;
+        const note = `${gate}, so this trait adds no points.`;
+        criteria[trait.key].reason = prior && prior !== 'No reason supplied.' ? `${note} ${prior}` : note;
+      });
+    }
   }
   return { criteria };
 }

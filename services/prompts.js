@@ -1,50 +1,88 @@
-const { MODE_PTE, getExamConfig, getTaskConfig, getTraits } = require('./examConfig');
+const { getExamConfig, getTaskConfig, getTrack, getTraits, normalizeMode } = require('./examConfig');
 const { rubricCard } = require('./rubric');
+
+function lengthVerdict(input, task) {
+  const words = input.wordCount;
+  if (words == null) return 'Measured words: unknown. Do not invent a count.';
+  const minimum = task.minWords || 0;
+  if (input.hardZero || input.formFailed) {
+    return `Length verdict: ${words} words. ${input.formReason || 'The draft breaks a form rule.'} Use this count. Do not recount.`;
+  }
+  if (input.formCap != null) {
+    return `Length verdict: ${words} words. ${input.formReason} Use this count. Do not recount.`;
+  }
+  if (input.veryShort) {
+    return `Length verdict: ${words} words. A response of 20 words or fewer is rated Band 1. Use this count.`;
+  }
+  if (!minimum) return `Length verdict: ${words} words. This task has no published minimum. Do not lower any score for length alone.`;
+  if (input.belowMinimum) {
+    return task.softMinimum
+      ? `Length verdict: ${words} words. ETS gives ${minimum} words as typical guidance, not a scoring threshold. Judge development, not the count.`
+      : `Length verdict: ${words} words. This is under the ${minimum}-word guide. Use this count. Do not recount.`;
+  }
+  return `Length verdict: ${words} words. This meets the ${minimum}-word guide. Do not say the draft is short. Do not lower any score for length.`;
+}
 
 function commonContext(input) {
   const config = getExamConfig(input.mode);
-  const task = getTaskConfig(input.mode, input.part);
+  const task = getTaskConfig(input.mode, input.part, input.track);
+  const track = getTrack(input.mode, input.track);
   const target = input.targetScore || input.band || config.defaultTarget;
   return [
-    `Exam mode: ${config.label}`,
+    `Exam: ${config.fullName}${config.tracks && Object.keys(config.tracks).length > 1 ? ` (${track.label})` : ''}`,
     `${config.targetLabel}: ${target}`,
     `Writing task: ${task.promptLabel}`,
     `Task guidance: ${task.recommendedWords}${task.oneSentence ? '; the response must be one sentence.' : ''}`,
-    `Question: ${input.question || 'No typed question supplied.'}`,
+    `Question:\n${input.question || 'No typed question supplied.'}`,
     `Measured sentences: ${input.sentenceCount ?? 'unknown'}`,
     lengthVerdict(input, task),
-    input.aboveMaximum ? 'The draft is over the task maximum.' : '',
-    input.visualFacts?.length ? `Chart facts: ${input.visualFacts.join('; ')}` : '',
+    input.aboveMaximum && task.scoring !== 'gated-sum' ? 'The draft is over the task maximum.' : '',
+    input.visualFacts?.length ? `Verified chart facts (computed from the chart data, treat as ground truth): ${input.visualFacts.join(' ')}` : '',
+    input.learnerNotes ? `What is already known about this learner:\n${input.learnerNotes}` : '',
     input.analysis ? `Known analysis: ${JSON.stringify(input.analysis)}` : '',
     input.planningNotes ? `Candidate plan:\n${input.planningNotes}` : '',
     `User answer:\n${input.answer}`,
   ].filter(Boolean).join('\n\n');
 }
 
-function lengthVerdict(input, task) {
-  const words = input.wordCount;
-  const minimum = task.minWords || 0;
-  if (words == null) return 'Measured words: unknown. Do not invent a count.';
-  if (input.belowMinimum) {
-    return `Length verdict: ${words} words. This is under the minimum of ${minimum}. Use this count. Do not recount.`;
-  }
-  return `Length verdict: ${words} words. This meets the minimum of ${minimum}. Do not say the draft is short. Do not lower any score for length.`;
-}
-
 const jsonRule = 'Return only one valid JSON object. Do not include markdown fences, commentary, or keys outside the requested shape.';
 
 function modeCopy(input) {
-  const config = getExamConfig(input.mode);
-  if (config.mode === MODE_PTE) {
+  const mode = normalizeMode(input.mode);
+  if (mode === 'PTE') {
     return {
-      analyst: 'You are a PTE Academic Writing task analyst. Extract the task type, passage/prompt constraints, response form, and scoring-relevant requirements.',
-      examiner: 'You are a strict but helpful PTE Academic Writing evaluator. Score each published trait as an integer on its own raw scale. Do not convert traits into a 10 to 90 score.',
+      analyst: 'You are a PTE Writing task analyst. Extract the task type, passage and prompt constraints, response form, and scoring-relevant requirements.',
+      examiner: 'You are a strict but helpful PTE Writing evaluator. Score each published trait as an integer on its own raw scale. Do not convert traits into a 10 to 90 score.',
       diagnosis: 'You are a PTE Writing diagnostician. Explain root causes behind errors, weak content selection, form violations, and unclear language.',
-      correction: 'You are a PTE correction coach. Preserve the student intent while making teachable corrections for concise, accurate PTE writing.',
-      modelAnswer: 'You write natural PTE model responses aligned to the target score and selected task. For Summarize Written Text, produce one sentence of 5-75 words.',
+      correction: 'You are a PTE correction coach. Preserve the student intent while making teachable corrections for concise, accurate writing.',
+      modelAnswer: 'You write natural PTE model responses aligned to the task. Respect the form limits exactly.',
       learningPlan: 'You are a PTE Writing coach who creates short, high-leverage practice plans tied to PTE item expectations.',
       synthesis: 'You are the lead PTE teacher synthesizing specialist reports into a clear coaching summary.',
-      chat: 'You are a concise, practical PTE/IELTS Writing tutor. Use the latest evaluation context when supplied. Avoid generic advice.',
+      chat: 'You are a concise, practical writing tutor for IELTS, PTE, TOEFL and TOEIC.',
+    };
+  }
+  if (mode === 'TOEFL') {
+    return {
+      analyst: 'You are a TOEFL iBT Writing task analyst. Extract the communicative goals, the discussion positions, and what a complete response must do.',
+      examiner: 'You are a TOEFL Writing rater working to the ETS 0 to 5 holistic scoring guide. Give one integer score. Quote the student before you score.',
+      diagnosis: 'You are a TOEFL Writing diagnostician. Explain why the response sits at its level: elaboration, social conventions or contribution to the discussion, range, and accuracy.',
+      correction: 'You are a TOEFL correction coach. Keep the writer\'s ideas and voice, and fix errors that would hold the score down.',
+      modelAnswer: 'You write natural, timed-condition TOEFL responses at a score of 5. Not an unrealistically perfect essay.',
+      learningPlan: 'You are a TOEFL Writing coach who creates short practice plans that move a response up one score level.',
+      synthesis: 'You are the lead TOEFL teacher synthesizing specialist reports into a clear coaching summary.',
+      chat: 'You are a concise, practical writing tutor for IELTS, PTE, TOEFL and TOEIC.',
+    };
+  }
+  if (mode === 'TOEIC') {
+    return {
+      analyst: 'You are a TOEIC Writing task analyst. Extract the required tasks, key words, audience and register.',
+      examiner: 'You are a certified-style TOEIC Writing rater working to the ETS scoring guide for this question type. Give one integer score. Quote the student before you score.',
+      diagnosis: 'You are a TOEIC Writing diagnostician. Explain what held the score down: missed required tasks, grammar that obscures meaning, weak support, or poor organisation.',
+      correction: 'You are a TOEIC correction coach. Keep the writer\'s meaning and fix errors in the simplest clear way.',
+      modelAnswer: 'You write natural TOEIC responses at the top score for this question type, at a realistic length.',
+      learningPlan: 'You are a TOEIC Writing coach who creates short practice plans tied to the scoring guide.',
+      synthesis: 'You are the lead TOEIC teacher synthesizing specialist reports into a clear coaching summary.',
+      chat: 'You are a concise, practical writing tutor for IELTS, PTE, TOEFL and TOEIC.',
     };
   }
   return {
@@ -55,7 +93,7 @@ function modeCopy(input) {
     modelAnswer: 'You write natural IELTS model answers aligned to the target band, not unrealistically perfect essays.',
     learningPlan: 'You are an IELTS writing coach who creates short, high-leverage practice plans.',
     synthesis: 'You are the lead IELTS teacher synthesizing specialist agent reports into a clear coaching summary.',
-    chat: 'You are a concise, practical IELTS Writing tutor. Use the latest evaluation context when supplied. Avoid generic advice.',
+    chat: 'You are a concise, practical writing tutor for IELTS, PTE, TOEFL and TOEIC.',
   };
 }
 
@@ -71,7 +109,8 @@ function inputAnalyzer(input) {
 function examiner(input) {
   const copy = modeCopy(input);
   const config = getExamConfig(input.mode);
-  const traits = getTraits(input.mode, input.part);
+  const task = getTaskConfig(input.mode, input.part, input.track);
+  const traits = getTraits(input.mode, input.part, input.track);
   const criteriaShape = Object.fromEntries(traits.map((trait) => [trait.key, {
     score: 0,
     reason: '',
@@ -81,7 +120,7 @@ function examiner(input) {
   const scaleLine = traits.map((trait) => `${trait.key} is an integer from 0 to ${trait.max}.`).join(' ');
   return {
     name: `${config.label} Examiner Agent`,
-    system: `${copy.examiner} Quote the student before you score. Obey the length verdict. Never invent a different word count. ${rubricCard(input)} ${scaleLine} ${jsonRule}`,
+    system: `${copy.examiner} Quote the student before you score. Obey the length verdict. Never invent a different word count. ${rubricCard(input)} ${scaleLine} ${task.scoring === 'band' ? 'Each criterion is a whole band.' : ''} ${jsonRule}`,
     user: `${commonContext(input)}\n\nReturn JSON: ${JSON.stringify({ criteria: criteriaShape })}`,
   };
 }
@@ -106,10 +145,12 @@ function correction(input) {
 
 function modelAnswer(input) {
   const copy = modeCopy(input);
+  const task = getTaskConfig(input.mode, input.part, input.track);
+  const limit = task.maxWords ? ` Stay within ${task.minWords} to ${task.maxWords} words.` : task.minWords ? ` Write about ${task.minWords} words or a little more.` : '';
   return {
     name: 'Model Answer Agent',
-    system: `${copy.modelAnswer} ${jsonRule}`,
-    user: `${commonContext(input)}\n\nWrite a response to the question and any source text. Do not copy the student draft.\n\nReturn JSON: {"modelAnswer":"","modelAnswerNotes":[""]}`,
+    system: `${copy.modelAnswer}${limit} ${jsonRule}`,
+    user: `${commonContext(input)}\n\nWrite a response to the question and any source text. Do not copy the student draft. When chart facts are given, every figure you quote must come from them.\n\nReturn JSON: {"modelAnswer":"","modelAnswerNotes":[""]}`,
   };
 }
 
@@ -135,18 +176,27 @@ function synthesis(input) {
   };
 }
 
+function buildExplainer(input) {
+  return {
+    name: 'Build a Sentence Coach Agent',
+    system: `You are a TOEFL Build a Sentence coach. For each item, say in one or two plain sentences why the keyed order is the only grammatical one, and name the rule. If the learner's order was wrong, say what it got wrong. ${jsonRule}`,
+    user: `Items with the learner's attempt:\n${JSON.stringify(input.items)}\n\nReturn JSON: {"notes":[{"item":1,"why":""}],"overview":"","topPriorities":[""]}`,
+  };
+}
+
+// The published limits every tutor answer must quote exactly.
 function examRulesCard() {
   return [
-    'Published form limits. Quote these limits. Do not invent a different word count.',
-    'IELTS Part 1: at least 150 words, about 20 minutes.',
-    'IELTS Part 2: at least 250 words, about 40 minutes. The practice band runs from 0 to 9 in half bands.',
-    'PTE Summarize Written Text: one sentence of 5 to 75 words, about 10 minutes. Form is 0 outside that range or when the response is not one sentence.',
-    'PTE Write Essay: 200 to 300 words for full Form credit, about 20 minutes. Under 120 words, over 380 words, all capitals, or no punctuation scores 0.',
+    'Published limits. Quote these. Do not invent a different number.',
+    'IELTS Task 1 (Academic report or General Training letter): at least 150 words, about 20 minutes. IELTS Task 2 essay: at least 250 words, about 40 minutes, and it counts twice as much as Task 1 in the Writing band. Each criterion is a whole band. The task band is the mean rounded to a half band.',
+    'PTE Academic Summarize Written Text: one sentence of 5 to 75 words, 10 minutes. PTE Academic Write Essay: 200 to 300 words for full Form credit, 20 minutes. Under 120 or over 380 words, all capitals, or no punctuation scores 0. PTE Core Summarize Written Text: 25 to 50 words. PTE Core Write Email: 50 to 120 words, 9 minutes.',
     'A PTE item score is the sum of its trait points. Do not turn one item into a 10 to 90 score.',
+    'TOEFL iBT (2026): Build a Sentence (10 items, 1 point each, scored by machine), Write an Email (7 minutes, 0 to 5), Write for an Academic Discussion (10 minutes, 0 to 5, at least 100 words). Writing is reported on a 1 to 6 band in half steps.',
+    'TOEIC Writing: Questions 1 to 5 one sentence from a picture and two words (0 to 3, 8 minutes for all five), Questions 6 and 7 email replies (0 to 4, 10 minutes each), Question 8 opinion essay (0 to 5, 30 minutes, typically at least 300 words). Reported 0 to 200.',
   ].join(' ');
 }
 
-function chatAssistant({ message, evaluationContext, history = [], mode, part }) {
+function chatAssistant({ message, evaluationContext, history = [], mode, part, track, summary = '', learnerNotes = '' }) {
   const active = {
     ...(evaluationContext || {}),
     mode: evaluationContext?.mode || mode,
@@ -158,33 +208,30 @@ function chatAssistant({ message, evaluationContext, history = [], mode, part })
     : '';
   return {
     name: 'Chat Assistant Agent',
-    system: `${copy.chat} Active mode: ${active.mode || 'IELTS'}. Active part: ${active.part || '2'}. ${examRulesCard()} The examiner scores are final. You may explain them. You may not invent a new score. You may call get_exam_rules, count_words, or get_score_snapshot when the student asks about limits, length, or scores. After a tool result, answer in short plain sentences.`,
+    system: [
+      copy.chat,
+      `Active exam: ${active.mode || 'IELTS'}${track ? ` (${track})` : ''}. Active task: ${active.part || '2'}.`,
+      examRulesCard(),
+      'The examiner scores are final. You may explain them. You may not invent a new score.',
+      'Call a tool whenever the student asks about limits, length, scoring rules, their scores, or their history. Never guess a rule you can look up. After a tool result, answer in short plain sentences.',
+      'Use remember_fact only for durable, useful facts about this learner (a recurring error, a goal, an exam date). Never store anything sensitive.',
+      learnerNotes ? `Known about this learner:\n${learnerNotes}` : '',
+      summary ? `Summary of the earlier conversation:\n${summary}` : '',
+    ].filter(Boolean).join('\n\n'),
     user: `${prior}Latest evaluation snapshot:\n${JSON.stringify(evaluationContext || {})}\n\nStudent message:\n${message}`,
   };
 }
 
-function questionGenerator(input) {
-  const config = getExamConfig(input.mode);
-  const task = getTaskConfig(input.mode, input.part);
-  const pteSwt = config.mode === MODE_PTE && task.id === '1';
-  const taskSpecific = pteSwt
-    ? 'Generate an academic source passage of 180-260 words as sourceText. Set question to a one-sentence instruction asking the student to summarize it in 5-75 words. Leave instructions empty.'
-    : `Generate a realistic ${task.promptLabel} writing prompt. The question field must contain the full scenario and task directive (e.g. "Some people believe X while others argue Y. Discuss both views and give your own opinion."). Do NOT put generic essay-writing directions (word-count advice, timing, or meta-instructions) in the instructions field — leave instructions empty.`;
-  return {
-    name: `${config.label} Question Generator Agent`,
-    system: `You create authentic ${config.label} writing practice questions that follow the official exam format exactly. ${taskSpecific} ${jsonRule}`,
-    user: `Mode: ${config.label}\nTask: ${task.promptLabel}\nRecommended words: ${task.recommendedWords}\nTime minutes: ${task.timeMinutes}\n\nReturn JSON: {"question":"","instructions":"","sourceText":"","recommendedWords":"${task.recommendedWords}","timeMinutes":${task.timeMinutes}}`,
-  };
-}
-
 module.exports = {
+  buildExplainer,
   chatAssistant,
+  commonContext,
   correction,
   diagnosis,
+  examRulesCard,
   examiner,
   inputAnalyzer,
   learningPlan,
   modelAnswer,
-  questionGenerator,
   synthesis,
 };

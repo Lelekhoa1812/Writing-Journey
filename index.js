@@ -6,70 +6,186 @@ require('dotenv').config();
 
 const { assistChat, evaluateWriting, generateQuestion } = require('./services/orchestrator');
 const { loadNimKeys } = require('./services/nimClient');
+const { publicCatalog } = require('./services/examConfig');
+const { loadFishKeys, synthesize } = require('./services/tts');
+const store = require('./services/store');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const COOKIE = 'wj_lid';
+const LEARNER_ID = /^[a-f0-9]{24}$/;
+const IS_PROD = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
 
-app.get('/health', (req, res) => {
+// Input caps. Every field a client sends is bounded before it reaches a model.
+const LIMITS = {
+  answer: 12000,
+  question: 6000,
+  notes: 2000,
+  image: 4 * 1024 * 1024,
+  message: 2000,
+  tts: 1500,
+};
+
+// Calls allowed per learner and window. A shared bucket per IP guards fresh cookies.
+const RATES = {
+  evaluate: { limit: 20, windowS: 3600 },
+  question: { limit: 40, windowS: 3600 },
+  chat: { limit: 40, windowS: 600 },
+  tts: { limit: 40, windowS: 600 },
+};
+
+app.set('trust proxy', 1);
+
+function readCookie(req, name) {
+  const header = req.headers.cookie || '';
+  const match = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
+  return match ? decodeURIComponent(match.slice(name.length + 1)) : '';
+}
+
+// The learner id lives in an httpOnly cookie. The body can never choose it.
+function identify(req, res, next) {
+  let id = readCookie(req, COOKIE);
+  if (!LEARNER_ID.test(id)) {
+    id = store.newId();
+    res.cookie(COOKIE, id, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: IS_PROD,
+      maxAge: 365 * 24 * 3600 * 1000,
+      path: '/',
+    });
+    store.touchLearner(id).catch(() => {});
+  }
+  req.learnerId = id;
+  next();
+}
+
+function limited(name) {
+  return async (req, res, next) => {
+    const rule = RATES[name];
+    const [mine, shared] = await Promise.all([
+      store.hit(`${name}:l:${req.learnerId}`, rule.limit, rule.windowS),
+      store.hit(`${name}:ip:${req.ip}`, rule.limit * 3, rule.windowS),
+    ]);
+    if (!mine.allowed || !shared.allowed) {
+      res.set('Retry-After', String(Math.min(rule.windowS, 600)));
+      return res.status(429).json({ error: 'Too many requests. Wait a little and try again.' });
+    }
+    return next();
+  };
+}
+
+function tooLong(body, field, max) {
+  return typeof body?.[field] === 'string' && body[field].length > max;
+}
+
+function fail(res, error, message) {
+  const status = Number(error?.status) >= 400 && Number(error.status) < 600 ? Number(error.status) : 500;
+  return res.status(status).json({ error: status === 500 ? message : error.message, details: status === 500 ? error.message : undefined });
+}
+
+app.get('/health', async (req, res) => {
   const keyCount = loadNimKeys().length;
+  const fishKeys = loadFishKeys().length;
+  const memory = store.health();
   return res.json({
     ok: keyCount > 0,
     provider: 'nvidia-nim',
     keyCount,
+    tts: { provider: 'fish-audio', keyCount: fishKeys },
+    memory,
   });
 });
 
 app.use(cors());
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '6mb' }));
+
+app.get('/catalog', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=300');
+  return res.json(publicCatalog());
+});
+
 const clientDist = path.join(__dirname, 'client', 'dist');
 const staticRoot = fs.existsSync(path.join(clientDist, 'index.html'))
   ? clientDist
   : path.join(__dirname, 'public');
 app.use(express.static(staticRoot));
 
-app.post('/evaluate', async (req, res) => {
+app.post('/evaluate', identify, limited('evaluate'), async (req, res) => {
   try {
-    if (!req.body?.answer) {
+    const body = req.body || {};
+    const hasTiles = Array.isArray(body.answers);
+    if (!body.answer && !hasTiles) {
       return res.status(400).json({ error: 'Answer is required for evaluation.' });
     }
-    const report = await evaluateWriting(req.body);
+    if (tooLong(body, 'answer', LIMITS.answer) || tooLong(body, 'question', LIMITS.question) || tooLong(body, 'notes', LIMITS.notes) || tooLong(body, 'image', LIMITS.image)) {
+      return res.status(413).json({ error: 'That submission is too long.' });
+    }
+    const report = await evaluateWriting({ ...body, learnerId: req.learnerId });
     return res.json(report);
   } catch (err) {
-    return res.status(500).json({
-      error: 'Failed to evaluate answer after retrying the agent workflow.',
-      details: err.message,
-    });
+    return fail(res, err, 'Failed to evaluate answer after retrying the agent workflow.');
   }
 });
 
-app.post('/generate-question', async (req, res) => {
+app.post('/generate-question', identify, limited('question'), async (req, res) => {
   try {
     if (!req.body?.mode || !req.body?.part) {
       return res.status(400).json({ error: 'Mode and writing task are required.' });
     }
-    const question = await generateQuestion(req.body);
+    const question = await generateQuestion({ ...req.body, learnerId: req.learnerId });
     return res.json(question);
   } catch (err) {
-    return res.status(500).json({
-      error: 'Failed to generate a writing question after retrying.',
-      details: err.message,
-    });
+    return fail(res, err, 'Failed to generate a writing question after retrying.');
   }
 });
 
-app.post('/chat-assist', async (req, res) => {
+app.post('/chat-assist', identify, limited('chat'), async (req, res) => {
   try {
     if (!req.body?.message) {
       return res.status(400).json({ error: 'Message is required.' });
     }
-    const reply = await assistChat(req.body);
+    if (tooLong(req.body, 'message', LIMITS.message)) {
+      return res.status(413).json({ error: 'That message is too long.' });
+    }
+    const reply = await assistChat({ ...req.body, learnerId: req.learnerId });
     return res.json(reply);
   } catch (err) {
-    return res.status(500).json({
-      error: 'Failed to get chat response after retrying.',
-      details: err.message,
-    });
+    return fail(res, err, 'Failed to get chat response after retrying.');
   }
+});
+
+app.post('/chat-reset', identify, async (req, res) => {
+  const sessionId = String(req.body?.sessionId || '');
+  if (/^[A-Za-z0-9_-]{8,64}$/.test(sessionId)) await store.clearSession(sessionId);
+  return res.json({ ok: true });
+});
+
+app.post('/tts', identify, limited('tts'), async (req, res) => {
+  try {
+    const text = String(req.body?.text || '');
+    if (!text.trim()) return res.status(400).json({ error: 'Text is required.' });
+    if (text.length > LIMITS.tts * 4) return res.status(413).json({ error: 'That text is too long to read aloud.' });
+    const { audio, chunks, chars } = await synthesize(text);
+    res.set({
+      'Content-Type': 'audio/mpeg',
+      'Content-Length': String(audio.length),
+      'Cache-Control': 'private, max-age=3600',
+      'X-Tts-Chunks': String(chunks),
+      'X-Tts-Chars': String(chars),
+    });
+    return res.send(audio);
+  } catch (err) {
+    if (err.code === 'tts_empty') return res.status(400).json({ error: err.message });
+    if (err.code === 'tts_unconfigured') return res.status(503).json({ error: 'Read aloud is not set up on this server.' });
+    return res.status(502).json({ error: 'Read aloud is unavailable right now. Try again shortly.' });
+  }
+});
+
+// A learner can erase everything the desk remembers about them.
+app.delete('/memory', identify, async (req, res) => {
+  await store.forgetLearner(req.learnerId);
+  return res.json({ ok: true });
 });
 
 if (require.main === module) {

@@ -78,6 +78,31 @@ function cleanText(raw) {
   return fenced ? fenced[1].trim() : text;
 }
 
+
+const TEXT_TOOL_BLOCK = /<tool_call>([\s\S]*?)<\/tool_call>/g;
+
+// Some models print a tool call as text instead of using the tool channel.
+function stripToolMarkup(text) {
+  return String(text || '').replace(TEXT_TOOL_BLOCK, '').replace(/<\/?tool_call>/g, '').trim();
+}
+
+function textToolCalls(text) {
+  const calls = [];
+  let match;
+  const pattern = new RegExp(TEXT_TOOL_BLOCK.source, 'g');
+  while ((match = pattern.exec(String(text || '')))) {
+    const body = match[1];
+    const name = (body.match(/^\s*([A-Za-z_][\w.-]*)/) || [])[1];
+    if (!name) continue;
+    const args = {};
+    const pair = /<arg_key>([\s\S]*?)<\/arg_key>\s*<arg_value>([\s\S]*?)<\/arg_value>/g;
+    let item;
+    while ((item = pair.exec(body))) args[item[1].trim()] = item[2].trim();
+    calls.push({ id: `text_${calls.length}`, name, arguments: args });
+  }
+  return calls;
+}
+
 function shuffle(items) {
   const copy = [...items];
   for (let index = copy.length - 1; index > 0; index -= 1) {
@@ -392,47 +417,87 @@ async function runToolLoop({
   role = 'slm',
   timeoutMs,
   maxRounds = 3,
+  maxCallsPerRound = 4,
+  maxTokens,
 }) {
   const transcript = messages.map((item) => ({ ...item }));
+  const steps = [];
+  const seen = new Map();
   let last = null;
   for (let round = 0; round < maxRounds; round += 1) {
+    const finalRound = round === maxRounds - 1;
     last = await pool.complete({
       messages: transcript,
-      tools: round < maxRounds - 1 ? tools : null,
+      // The last round has no tools, so the loop always ends in an answer.
+      tools: finalRound ? null : tools,
       role,
       timeoutMs,
+      maxTokens,
     });
-    if (!last.toolCalls?.length) return last;
+    let calls = last.toolCalls || [];
+    if (!calls.length && !finalRound) calls = textToolCalls(last.text);
+    if (!calls.length) {
+      const text = stripToolMarkup(last.text);
+      if (text) return { ...last, text, toolCalls: [], steps };
+      break;
+    }
+    calls = calls.slice(0, maxCallsPerRound);
     transcript.push({
       role: 'assistant',
-      content: last.text || '',
-      tool_calls: last.toolCalls.map((call) => ({
+      content: stripToolMarkup(last.text),
+      tool_calls: calls.map((call) => ({
         id: call.id,
         type: 'function',
         function: { name: call.name, arguments: JSON.stringify(call.arguments) },
       })),
     });
-    for (const call of last.toolCalls) {
-      let output = { error: 'unknown_tool' };
-      try {
-        if (execute) output = await execute(call.name, call.arguments || {});
-      } catch (error) {
-        output = { error: 'tool_failed' };
+    for (const call of calls) {
+      const signature = `${call.name}:${JSON.stringify(call.arguments || {})}`;
+      let output;
+      let ok = true;
+      if (seen.has(signature)) {
+        output = { ...seen.get(signature), repeated: true, note: 'You already have this result. Answer the student now.' };
+      } else {
+        try {
+          output = execute ? await execute(call.name, call.arguments || {}) : { error: 'unknown_tool' };
+        } catch (error) {
+          output = { error: 'tool_failed' };
+        }
+        seen.set(signature, output);
       }
+      if (output && output.error) ok = false;
+      steps.push({ round: round + 1, tool: call.name, ok, repeated: Boolean(output?.repeated) });
       transcript.push({
         role: 'tool',
         tool_call_id: call.id,
         content: JSON.stringify(output).slice(0, 4000),
       });
     }
+    if (round === maxRounds - 2) {
+      transcript.push({ role: 'user', content: 'Tool use is finished. Answer the student now in short plain sentences, using the tool results. Do not call a tool.' });
+    }
   }
-  if (last?.text) return last;
+  // No usable answer from the tool rounds. Ask once more without tools.
+  try {
+    const closing = await pool.complete({
+      messages: [...transcript, { role: 'user', content: 'Answer the student now in short plain sentences, using what the tools returned. Do not call a tool.' }],
+      tools: null,
+      role,
+      timeoutMs,
+      maxTokens,
+    });
+    const text = stripToolMarkup(closing.text);
+    if (text) return { ...closing, text, toolCalls: [], steps };
+  } catch (error) {
+    // Fall through to the plain message below.
+  }
   return {
     text: 'I could not finish that with the exam tools. Ask a shorter question.',
     model: last?.model || role,
     keySlot: last?.keySlot || null,
     cachedTokens: last?.cachedTokens ?? null,
     toolCalls: [],
+    steps,
   };
 }
 
@@ -450,4 +515,6 @@ module.exports = {
   resetNimPool,
   resolveChain,
   runToolLoop,
+  stripToolMarkup,
+  textToolCalls,
 };

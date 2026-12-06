@@ -1,3 +1,8 @@
+process.env.UPSTASH_REDIS_REST_URL = '';
+process.env.UPSTASH_REDIS_REST_TOKEN = '';
+process.env.NEON_POSTGRES_URL = '';
+process.env.DATABASE_URL = '';
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -200,5 +205,6 @@ test('assistChat runs a tool and then returns the model answer', async () => {
   );
   assert.equal(calls, 2);
   assert.equal(result.reply, 'The draft has 3 words.');
-  assert.equal(result.agentTraceSummary[0].keySlot, 1);
+  assert.equal(result.keySlot, 1);
+  assert.deepEqual(result.tools, [{ tool: 'count_words', ok: true }]);
 });

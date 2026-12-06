@@ -1,0 +1,382 @@
+// Durable state for the writing desk.
+// Redis (Upstash REST) holds hot session state: the sliding window and the rolling summary.
+// Postgres (Neon) holds what must outlive a session: learners, attempts, memories and a
+// cache of generated questions. Both degrade to an in-process map so tests and offline
+// development never need credentials.
+
+const crypto = require('crypto');
+
+const SESSION_TTL_S = 60 * 60 * 24 * 3;
+const WINDOW_TURNS = 24;
+const MEMORY_LIMIT = 40;
+
+const memory = {
+  kv: new Map(),
+  lists: new Map(),
+  attempts: [],
+  memories: [],
+  questions: new Map(),
+};
+
+let redisClient;
+let pgPool;
+let schemaReady;
+
+function redis(env = process.env) {
+  if (redisClient !== undefined) return redisClient;
+  const url = env.UPSTASH_REDIS_REST_URL;
+  const token = env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) {
+    redisClient = null;
+    return null;
+  }
+  const { Redis } = require('@upstash/redis');
+  redisClient = new Redis({ url, token });
+  return redisClient;
+}
+
+function pool(env = process.env) {
+  if (pgPool !== undefined) return pgPool;
+  const url = env.NEON_POSTGRES_URL || env.DATABASE_URL;
+  if (!url) {
+    pgPool = null;
+    return null;
+  }
+  const { Pool } = require('pg');
+  pgPool = new Pool({
+    connectionString: url.replace(/sslmode=(require|prefer|verify-ca)/, 'sslmode=verify-full'),
+    max: 3,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 8000,
+  });
+  pgPool.on('error', () => {});
+  return pgPool;
+}
+
+function resetStore() {
+  redisClient = undefined;
+  pgPool = undefined;
+  schemaReady = undefined;
+  memory.kv.clear();
+  memory.lists.clear();
+  memory.attempts.length = 0;
+  memory.memories.length = 0;
+  memory.questions.clear();
+}
+
+async function ensureSchema() {
+  const db = pool();
+  if (!db) return false;
+  if (!schemaReady) {
+    schemaReady = db.query(`
+      CREATE TABLE IF NOT EXISTS wj_learners (
+        id text PRIMARY KEY,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        last_seen timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE TABLE IF NOT EXISTS wj_attempts (
+        id bigserial PRIMARY KEY,
+        learner_id text NOT NULL,
+        exam text NOT NULL,
+        task text NOT NULL,
+        score numeric,
+        score_max numeric,
+        traits jsonb NOT NULL DEFAULT '{}'::jsonb,
+        word_count int,
+        priorities jsonb NOT NULL DEFAULT '[]'::jsonb,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS wj_attempts_learner ON wj_attempts (learner_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS wj_memories (
+        id bigserial PRIMARY KEY,
+        learner_id text NOT NULL,
+        kind text NOT NULL,
+        body text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS wj_memories_learner ON wj_memories (learner_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS wj_questions (
+        id text PRIMARY KEY,
+        exam text NOT NULL,
+        task text NOT NULL,
+        payload jsonb NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+    `).then(() => true).catch((error) => {
+      schemaReady = undefined;
+      throw error;
+    });
+  }
+  return schemaReady;
+}
+
+async function safely(label, fn, fallback) {
+  try {
+    return await fn();
+  } catch (error) {
+    if (process.env.WJ_DEBUG) console.warn(`[store] ${label}: ${error.message}`);
+    return fallback;
+  }
+}
+
+function newId() {
+  return crypto.randomBytes(12).toString('hex');
+}
+
+function sessionKey(sessionId) {
+  return `wj:s:${sessionId}`;
+}
+
+// ── Session window ──────────────────────────────────────────────────────────
+
+async function loadSession(sessionId) {
+  const key = sessionKey(sessionId);
+  const client = redis();
+  if (client) {
+    return safely('loadSession', async () => {
+      const [turns, summary] = await Promise.all([
+        client.lrange(`${key}:turns`, 0, -1),
+        client.get(`${key}:summary`),
+      ]);
+      return {
+        turns: (turns || []).map((item) => (typeof item === 'string' ? JSON.parse(item) : item)),
+        summary: typeof summary === 'string' ? summary : '',
+      };
+    }, { turns: [], summary: '' });
+  }
+  return {
+    turns: [...(memory.lists.get(`${key}:turns`) || [])],
+    summary: memory.kv.get(`${key}:summary`) || '',
+  };
+}
+
+async function appendTurns(sessionId, turns) {
+  const key = sessionKey(sessionId);
+  const client = redis();
+  const rows = turns.map((turn) => ({
+    role: turn.role,
+    content: String(turn.content || '').slice(0, 4000),
+    at: Date.now(),
+  }));
+  if (client) {
+    await safely('appendTurns', async () => {
+      await client.rpush(`${key}:turns`, ...rows.map((row) => JSON.stringify(row)));
+      await client.ltrim(`${key}:turns`, -WINDOW_TURNS, -1);
+      await client.expire(`${key}:turns`, SESSION_TTL_S);
+    });
+    return;
+  }
+  const list = memory.lists.get(`${key}:turns`) || [];
+  list.push(...rows);
+  memory.lists.set(`${key}:turns`, list.slice(-WINDOW_TURNS));
+}
+
+// Replaces the oldest turns with a rolling summary so the window stays bounded.
+async function compactSession(sessionId, summary, keepTurns) {
+  const key = sessionKey(sessionId);
+  const client = redis();
+  if (client) {
+    await safely('compactSession', async () => {
+      await client.set(`${key}:summary`, summary.slice(0, 2400), { ex: SESSION_TTL_S });
+      await client.ltrim(`${key}:turns`, -keepTurns, -1);
+    });
+    return;
+  }
+  memory.kv.set(`${key}:summary`, summary.slice(0, 2400));
+  const list = memory.lists.get(`${key}:turns`) || [];
+  memory.lists.set(`${key}:turns`, list.slice(-keepTurns));
+}
+
+async function clearSession(sessionId) {
+  const key = sessionKey(sessionId);
+  const client = redis();
+  if (client) {
+    await safely('clearSession', () => client.del(`${key}:turns`, `${key}:summary`));
+    return;
+  }
+  memory.lists.delete(`${key}:turns`);
+  memory.kv.delete(`${key}:summary`);
+}
+
+// ── Rate limiting ───────────────────────────────────────────────────────────
+
+async function hit(bucket, limit, windowS) {
+  const client = redis();
+  const slot = Math.floor(Date.now() / (windowS * 1000));
+  const key = `wj:rl:${bucket}:${slot}`;
+  if (client) {
+    return safely('hit', async () => {
+      const count = await client.incr(key);
+      if (count === 1) await client.expire(key, windowS + 5);
+      return { allowed: count <= limit, count, limit };
+    }, { allowed: true, count: 0, limit });
+  }
+  const count = (memory.kv.get(key) || 0) + 1;
+  memory.kv.set(key, count);
+  return { allowed: count <= limit, count, limit };
+}
+
+// ── Learner memory (Postgres) ───────────────────────────────────────────────
+
+async function touchLearner(learnerId) {
+  if (!pool()) return;
+  await safely('touchLearner', async () => {
+    await ensureSchema();
+    await pool().query(
+      `INSERT INTO wj_learners (id) VALUES ($1)
+       ON CONFLICT (id) DO UPDATE SET last_seen = now()`,
+      [learnerId],
+    );
+  });
+}
+
+async function recordAttempt(learnerId, attempt) {
+  const row = {
+    exam: String(attempt.exam || ''),
+    task: String(attempt.task || ''),
+    score: Number.isFinite(Number(attempt.score)) ? Number(attempt.score) : null,
+    scoreMax: Number.isFinite(Number(attempt.scoreMax)) ? Number(attempt.scoreMax) : null,
+    traits: attempt.traits || {},
+    wordCount: Number(attempt.wordCount) || null,
+    priorities: Array.isArray(attempt.priorities) ? attempt.priorities.slice(0, 5) : [],
+  };
+  if (!pool()) {
+    memory.attempts.push({ learnerId, ...row, at: Date.now() });
+    return;
+  }
+  await safely('recordAttempt', async () => {
+    await ensureSchema();
+    await touchLearner(learnerId);
+    await pool().query(
+      `INSERT INTO wj_attempts (learner_id, exam, task, score, score_max, traits, word_count, priorities)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [learnerId, row.exam, row.task, row.score, row.scoreMax, JSON.stringify(row.traits), row.wordCount, JSON.stringify(row.priorities)],
+    );
+  });
+}
+
+async function recentAttempts(learnerId, limit = 6) {
+  if (!pool()) {
+    return memory.attempts.filter((item) => item.learnerId === learnerId).slice(-limit).reverse();
+  }
+  return safely('recentAttempts', async () => {
+    await ensureSchema();
+    const result = await pool().query(
+      `SELECT exam, task, score::float AS score, score_max::float AS "scoreMax", traits,
+              word_count AS "wordCount", priorities, created_at AS at
+         FROM wj_attempts WHERE learner_id = $1 ORDER BY created_at DESC LIMIT $2`,
+      [learnerId, limit],
+    );
+    return result.rows;
+  }, []);
+}
+
+async function remember(learnerId, kind, body) {
+  const text = String(body || '').trim().slice(0, 400);
+  if (!text) return false;
+  if (!pool()) {
+    const exists = memory.memories.some((item) => item.learnerId === learnerId && item.body === text);
+    if (!exists) memory.memories.push({ learnerId, kind, body: text, at: Date.now() });
+    return true;
+  }
+  return safely('remember', async () => {
+    await ensureSchema();
+    await touchLearner(learnerId);
+    await pool().query(
+      `INSERT INTO wj_memories (learner_id, kind, body)
+       SELECT $1,$2,$3 WHERE NOT EXISTS
+         (SELECT 1 FROM wj_memories WHERE learner_id = $1 AND body = $3)`,
+      [learnerId, kind, text],
+    );
+    await pool().query(
+      `DELETE FROM wj_memories WHERE learner_id = $1 AND id NOT IN
+         (SELECT id FROM wj_memories WHERE learner_id = $1 ORDER BY created_at DESC LIMIT $2)`,
+      [learnerId, MEMORY_LIMIT],
+    );
+    return true;
+  }, false);
+}
+
+async function recallMemories(learnerId, limit = 12) {
+  if (!pool()) {
+    return memory.memories.filter((item) => item.learnerId === learnerId).slice(-limit).reverse();
+  }
+  return safely('recallMemories', async () => {
+    await ensureSchema();
+    const result = await pool().query(
+      `SELECT kind, body, created_at AS at FROM wj_memories
+        WHERE learner_id = $1 ORDER BY created_at DESC LIMIT $2`,
+      [learnerId, limit],
+    );
+    return result.rows;
+  }, []);
+}
+
+async function forgetLearner(learnerId) {
+  if (!pool()) {
+    memory.attempts = memory.attempts.filter((item) => item.learnerId !== learnerId);
+    memory.memories = memory.memories.filter((item) => item.learnerId !== learnerId);
+    return;
+  }
+  await safely('forgetLearner', async () => {
+    await ensureSchema();
+    await pool().query('DELETE FROM wj_attempts WHERE learner_id = $1', [learnerId]);
+    await pool().query('DELETE FROM wj_memories WHERE learner_id = $1', [learnerId]);
+    await pool().query('DELETE FROM wj_learners WHERE id = $1', [learnerId]);
+  });
+}
+
+// ── Generated question cache ────────────────────────────────────────────────
+
+async function saveQuestion(id, exam, task, payload) {
+  if (!pool()) {
+    memory.questions.set(id, { exam, task, payload });
+    return;
+  }
+  await safely('saveQuestion', async () => {
+    await ensureSchema();
+    await pool().query(
+      `INSERT INTO wj_questions (id, exam, task, payload) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (id) DO NOTHING`,
+      [id, exam, task, JSON.stringify(payload)],
+    );
+  });
+}
+
+async function loadQuestion(id) {
+  if (!pool()) return memory.questions.get(id)?.payload || null;
+  return safely('loadQuestion', async () => {
+    await ensureSchema();
+    const result = await pool().query('SELECT payload FROM wj_questions WHERE id = $1', [id]);
+    return result.rows[0]?.payload || null;
+  }, null);
+}
+
+function health() {
+  return {
+    redis: Boolean(redis()),
+    postgres: Boolean(pool()),
+  };
+}
+
+module.exports = {
+  MEMORY_LIMIT,
+  SESSION_TTL_S,
+  WINDOW_TURNS,
+  appendTurns,
+  clearSession,
+  compactSession,
+  forgetLearner,
+  health,
+  hit,
+  loadQuestion,
+  loadSession,
+  newId,
+  recallMemories,
+  recentAttempts,
+  recordAttempt,
+  remember,
+  resetStore,
+  saveQuestion,
+  touchLearner,
+};

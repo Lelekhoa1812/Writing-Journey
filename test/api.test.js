@@ -1,0 +1,81 @@
+process.env.UPSTASH_REDIS_REST_URL = '';
+process.env.UPSTASH_REDIS_REST_TOKEN = '';
+process.env.NEON_POSTGRES_URL = '';
+process.env.DATABASE_URL = '';
+for (let slot = 1; slot <= 9; slot += 1) process.env[`FISH_AUDIO_API_KEY_${slot}`] = '';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const app = require('../index');
+const store = require('../services/store');
+
+let server;
+let base;
+test.before(async () => {
+  await new Promise((resolve) => { server = app.listen(0, resolve); });
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+test.after(() => server.close());
+test.beforeEach(() => store.resetStore());
+
+const post = (path, body, headers = {}) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+test('health reports memory backends and TTS keys without exposing secrets', async () => {
+  const body = await (await fetch(`${base}/health`)).json();
+  assert.equal(body.memory.redis, false);
+  assert.equal(body.tts.keyCount, 0);
+  assert.doesNotMatch(JSON.stringify(body), /nvapi|Bearer|postgres:/);
+});
+
+test('catalog lists four exams and is cacheable', async () => {
+  const response = await fetch(`${base}/catalog`);
+  assert.match(response.headers.get('cache-control'), /max-age/);
+  assert.deepEqual(Object.keys(await response.json()), ['IELTS', 'PTE', 'TOEFL', 'TOEIC']);
+});
+
+test('a first visit sets an httpOnly learner cookie and a returning one keeps it', async () => {
+  const first = await post('/evaluate', {});
+  const cookie = first.headers.get('set-cookie');
+  assert.match(cookie, /wj_lid=[a-f0-9]{24}/);
+  assert.match(cookie, /HttpOnly/i);
+  assert.match(cookie, /SameSite=Lax/i);
+  const second = await post('/evaluate', {}, { cookie: cookie.split(';')[0] });
+  assert.equal(second.headers.get('set-cookie'), null);
+});
+
+test('missing fields return 400 and oversize fields return 413', async () => {
+  assert.equal((await post('/evaluate', {})).status, 400);
+  assert.equal((await post('/generate-question', {})).status, 400);
+  assert.equal((await post('/chat-assist', {})).status, 400);
+  assert.equal((await post('/evaluate', { answer: 'x'.repeat(13000) })).status, 413);
+  assert.equal((await post('/chat-assist', { message: 'x'.repeat(2500) })).status, 413);
+});
+
+test('the body cannot choose the learner id', async () => {
+  const response = await post('/chat-assist', { message: '', learnerId: 'attacker' });
+  assert.equal(response.status, 400);
+});
+
+test('TTS says so plainly when it is not configured, and rejects empty text', async () => {
+  assert.equal((await post('/tts', { text: 'Hello there.' })).status, 503);
+  assert.equal((await post('/tts', { text: '   ' })).status, 400);
+});
+
+test('requests beyond the per-learner limit get 429 with Retry-After', async () => {
+  const cookie = `wj_lid=${'a'.repeat(24)}`;
+  let last;
+  for (let i = 0; i < 41; i += 1) last = await post('/chat-assist', {}, { cookie });
+  assert.equal(last.status, 429);
+  assert.ok(last.headers.get('retry-after'));
+});
+
+test('DELETE /memory erases the learner and chat-reset clears a session', async () => {
+  const cookie = `wj_lid=${'b'.repeat(24)}`;
+  await store.remember('b'.repeat(24), 'goal', 'Goal to erase');
+  const gone = await fetch(`${base}/memory`, { method: 'DELETE', headers: { cookie } });
+  assert.equal(gone.status, 200);
+  assert.equal((await store.recallMemories('b'.repeat(24), 5)).length, 0);
+  await store.appendTurns('session-reset01', [{ role: 'user', content: 'hi' }]);
+  await post('/chat-reset', { sessionId: 'session-reset01' }, { cookie });
+  assert.equal((await store.loadSession('session-reset01')).turns.length, 0);
+});

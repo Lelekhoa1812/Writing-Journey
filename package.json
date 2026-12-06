@@ -8,12 +8,14 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@upstash/redis": "^1.41.1",
     "cors": "^2.8.5",
     "dotenv": "^16.0.3",
     "express": "^4.18.2",
-    "openai": "^6.10.0"
+    "openai": "^6.10.0",
+    "pg": "^8.23.1"
   },
-  "engines": { 
+  "engines": {
     "node": "22.x"
   }
 }
