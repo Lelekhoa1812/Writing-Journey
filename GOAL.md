@@ -55,6 +55,16 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [x] Questions are also cached in Redis, so a Build set stays markable while Postgres is down.
 - [ ] README screenshots replaced for the new UI.
 
+### Product round 2 (user requests, in flight)
+Each item runs in its own worktree branch; the lead merges, rebuilds `client/dist`, tests, pushes and deploys.
+- [ ] Task names fit on one line on every screen and width (audit table before and after; layout first, short display label only if needed).
+- [ ] Reshape the logo as a clear pen nib, legible at 16 px.
+- [ ] Copy changes: Planner note, Scored by specialist agent with official grading standards, Question Generator, Prompt my own question, Generate a question, My Answer.
+- [ ] Rebrand Writing Journey to Writer project-wide. `wj` storage identifiers (localStorage, Redis, Postgres, cookie) keep their prefix so learner data is not orphaned.
+- [ ] Picture tasks get a real, validated, licensed photo: Openverse, Wikimedia Commons, DuckDuckGo (licence-filtered only by default), SSRF-safe fetch, vision-model validation, text fallback.
+- [ ] Collapsible left panel, persisted.
+- [ ] PDF export: prove the root cause of "The PDF could not be built", then rebuild the report PDF to professional quality (embedded Unicode fonts, structure, footer), with a graceful fallback.
+
 ## Evidence base
 
 Notes live in `research_notes/LLM grading and tutoring quality/`. Items marked [UNVERIFIED] there must be confirmed against a primary source before they drive a decision.
