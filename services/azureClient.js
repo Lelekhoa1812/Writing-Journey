@@ -117,6 +117,7 @@ async function runJsonAgent({
 }) {
   let lastError = null;
   let attemptsUsed = 0;
+  const started = Date.now();
   // Root Cause vs Logic: LLMs sometimes return prose, fenced JSON, or partial structures even
   // when prompted strictly; retrying the same agent contract up to five times prevents one
   // malformed specialist response from becoming an immediate user-facing failure.
@@ -149,6 +150,7 @@ async function runJsonAgent({
           cachedTokens: client?.lastCall?.cachedTokens ?? null,
           attempts: attempt,
           ok: true,
+          ms: Date.now() - started,
         },
       };
     } catch (error) {
@@ -165,6 +167,7 @@ async function runJsonAgent({
       attempts: attemptsUsed,
       ok: false,
       error: lastError?.message || 'Agent failed',
+      ms: Date.now() - started,
     },
   };
 }
