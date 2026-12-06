@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    .mark-ink { fill: #161815; }
+    .mark-accent { fill: #8a5a00; }
+    @media (prefers-color-scheme: dark) {
+      .mark-ink { fill: #f1f4f2; }
+      .mark-accent { fill: #f2b84b; }
+    }
+  </style>
+  <path class="mark-ink" d="M16 6H48V34L32 58L16 34Z"/>
+  <circle class="mark-accent" cx="32" cy="17" r="5"/>
+</svg>

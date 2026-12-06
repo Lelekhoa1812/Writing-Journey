@@ -208,6 +208,10 @@ export default function App() {
   return (
     <>
       <header className="topbar">
+        <svg className="brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <path className="mark-ink" fillRule="evenodd" d="M16 6H48V34L32 58L16 34Z M30.5 26H33.5V46H30.5Z" />
+          <circle className="mark-accent" cx="32" cy="17" r="3.5" />
+        </svg>
         <h1 className="brand">Writing <b>Journey</b></h1>
         <div className="tabs" role="tablist" aria-label="Exam">
           {Object.keys(catalog).map((m) => (
