@@ -108,25 +108,29 @@ Most of the conflicts that matter for the grader are about final steps and curre
 | PTE Core guide currency | The January 2024 guide predates the 7 August 2025 update | Unresolved; obtain the current Core guide |
 | PTE August 2025 "enhanced" criteria | Pearson does not name the tasks | Unresolved; compare the 2024 and 2025 guides |
 
-## Engine fixes start with IELTS labels and criterion rounding
+## Engine fixes: status against the code
 
-The engine in `/Users/liamle/Downloads/projects/writer` is built around a single exam-configuration file, `services/examConfig.js`, which already gets the timings, word minimums and PTE trait maxima right. The PTE Academic trait maxima match the guide (Summarize Written Text 9 points, Write Essay 26 points), and the PTE gates in `services/score.js` and `services/validators.js` follow the guide. The real problems are the IELTS labels and the IELTS rounding, followed by scope. The list below is in priority order. Items 1 and 2 are visible or structural errors. Items 3 to 5 change scores. Items 6 and 7 are code defects. Items 8 to 13 are scope and currency decisions.
+The engine in this repository is built around one exam registry, `services/examConfig.js`. The original plan below was written before the 2026 TOEFL, TOEIC and PTE Core work landed. The status column was checked against the code during the README review. "Not checked" means the review did not look at that item.
 
-| # | Priority | Correction | Where | Basis |
+Priority fixes 1 to 3 and 6 to 7 are done. The open items are 4 and 11. Item 5 is partly done, and items 9 and 12 are partly done in different ways from the plan.
+
+| # | Priority | Original correction | Status | What the code does now |
 |---|---|---|---|---|
-| 1 | Now | Rename IELTS "Part 1" and "Part 2" to "Task 1" and "Task 2" in every label, prompt and fixture. Consolidate the three copies of exam configuration (server, `public/app.js`, `client/src/lib/exam.js`) so the labels cannot drift again | `services/examConfig.js` lines 45 and 54 (and `promptLabel` on lines 46 and 55); `services/prompts.js` lines 141 to 142; `public/index.html` lines 59 to 60; `public/app.js` lines 41 to 42; `client/src/lib/exam.js` lines 23 and 30; `client/src/lib/sampleReport.js` line 7; `test/services.test.js` fixtures at lines 115, 143, 211, 301 and 309 | Official naming; visible error |
-| 2 | Now | Add IELTS General Training Task 1 as a separate task type (letter, three bullet points, register check). Today the only Task 1 configuration and rubric describe the Academic chart task | `services/examConfig.js` (single Task 1 entry); `services/rubric.js` line 48 (labelled "Academic Writing Task 1"); `services/prompts.js` | Official formats; scope gap for a whole module |
-| 3 | Next | Score IELTS criteria as whole bands, unless IELTS confirms that criteria may be awarded in halves. Keep half-band rounding only for the final averaged band | `services/validators.js` line 45 (`roundToHalf` on each criterion); `services/orchestrator.js` `flattenCriteria` (uses `safeBand`, no rounding); `services/examConfig.js` scale precision 1; `services/prompts.js` line 142 ("half bands" wording) | Descriptors are integer-only (Official); half-band criteria unsupported (Inferred) |
-| 4 | Next | Stop rounding each task average to a half band. Show the unrounded average to two decimals, and apply the official rule only to the reported overall band | `services/score.js` `calculateModeScore` through `roundForScale` | Official rule is stated for the overall band; task rounding is unstated (Inferred) |
-| 5 | Next | Add a Writing module estimate of (Task 1 + 2 × Task 2) ÷ 3, labelled as an approximation and rounded by the official rule. No Task 1 to Task 2 combination exists in `score.js` today | `services/score.js`; `services/orchestrator.js` | Weighting Official; formula and rounding step Inferred |
-| 6 | Soon | Fix the PTE branch of `calculateModeScore`, which averages all seven Write Essay traits for any PTE item, including Summarize Written Text. The live path calls `calculateItemScore` for PTE, so this is latent; route it through the item sum or delete the branch | `services/score.js` lines 31 to 35 (uses `PTE_CRITERIA`) | Code defect; trait structure Official |
-| 7 | Soon | Replace the sentence count in `countSentences`, which splits on full stops, question marks and exclamation marks, with a tokeniser that ignores abbreviations and decimals. The one-sentence Form test for Summarize Written Text depends on it | `services/score.js` `countSentences` | Code defect; Inferred impact |
-| 8 | Soon | Audit prompt and rubric text for the unsupported claims in the myths table: the templated-answer cap, the "fully satisfies" wording for Task 2 band 9, the missing-overview cap and any Writing module rule stated as official | `services/prompts.js`; `services/rubric.js`; `services/validators.js` line 53 | Official texts read; the claims are Secondary |
-| 9 | Soon | Keep the PTE 10 to 90 goal picker as a goal and never display a predicted 10 to 90 score. Make this explicit in the UI copy | `services/rubric.js` `nearestPte`; `services/orchestrator.js` `pteScoreNotice` | No conversion published (Official) |
-| 10 | Later | Add PTE Core as a separate mode only after the current Core guide is checked, and settle the Summarize Written Text and Write Email word gates first | `services/examConfig.js` | Official conflicts; guide predates August 2025 |
-| 11 | Later | Add PTE integrated writing items (Summarize Spoken Text and Write from Dictation) if the product scope includes the full Writing communicative skill | `services/examConfig.js`; `services/prompts.js` | Official structure |
-| 12 | Later | Add TOEFL 2026 Writing as a new mode. Grade Build a Sentence against the key, since it is machine-scored and one point per item, rather than with a language model. Grade Email and Academic Discussion on 0 to 5 using paraphrased criteria. Report 1 to 6 with the rounding conflict flagged. Hold the mode behind a config flag until ETS publishes the promised 1 to 6 performance descriptors | new mode; `services/examConfig.js` | Format Official; descriptors pending ([teacher FAQ Q16](https://www.ets.org/content/dam/ets-org/pdfs/toefl/teacher-faq.pdf)); machine-key grading **Inferred** |
-| 13 | Later | Add TOEIC Writing as a new mode. Questions 1 to 5 are scored 0 to 3 per sentence with a one-sentence rule and a picture-relevance check. Questions 6 to 7 are scored 0 to 4 with per-task completion checks. Question 8 is scored 0 to 5. Show the 0 to 200 score as an estimate only | new mode | Scoring Official; conversion unpublished |
+| 1 | Now | Rename IELTS "Part 1" and "Part 2" to "Task 1" and "Task 2" in every label, prompt and fixture | Done for the server | No "Part 1" or "Part 2" labels remain in `services`, `test` or `client/src`. The `public/` copy the plan named no longer exists. The client copy of the exam configuration was not re-checked. |
+| 2 | Now | Add IELTS General Training Task 1 as a letter task | Done | `services/examConfig.js` has a General Training track with a 150-word letter in Task 1. `services/rubric.js` and `services/prompts.js` handle the letter. |
+| 3 | Next | Score IELTS criteria as whole bands, keeping half-band rounding only for the averaged band | Done | The examiner prompt and rubric judge whole bands from 0 to 9. `normalizeExaminer` in `services/validators.js` no longer rounds criteria. |
+| 4 | Next | Stop rounding each task average to a half band, and show the unrounded average | Open | `calculateModeScore` in `services/score.js` still rounds the average to the nearest half band through `roundForScale`. |
+| 5 | Next | Add the Writing module estimate, (Task 1 + 2 x Task 2) / 3, labelled as an approximation | Partly done | `combineIeltsWriting` exists in `services/score.js` and is tested in `test/exams.test.js`. No live output calls it. |
+| 6 | Soon | Fix the PTE branch of `calculateModeScore`, which averaged all seven Write Essay traits | Done | The PTE branch and `PTE_CRITERIA` are gone. `calculateModeScore` covers the IELTS criteria only. |
+| 7 | Soon | Replace `countSentences` with a tokeniser that ignores abbreviations and decimals | Done | `countSentences` in `services/score.js` ignores common abbreviations, initialisms and decimals. |
+| 8 | Soon | Audit prompt and rubric text for the unsupported claims in the myths table | Not checked | Not re-audited. |
+| 9 | Soon | Keep the PTE 10 to 90 picker as a goal and never display a predicted score | Partly done | `nearestPte` in `services/rubric.js` maps goals to bands. The prompts forbid stating a PTE 10 to 90 score. No `pteScoreNotice` function exists in `services` or `client/src`. |
+| 10 | Later | Add PTE Core as a separate mode once the current Core guide is checked | Done as a track | PTE Core is a track of the PTE mode. Its Summarize Written Text and Write Email gates still follow the January 2024 guide. Whether that guide is current was not checked. |
+| 11 | Later | Add PTE integrated items (Summarize Spoken Text, Write from Dictation) | Open | Neither item appears in `services/examConfig.js` or the prompts. |
+| 12 | Later | Add TOEFL 2026 Writing behind a flag, and report 1 to 6 once ETS publishes descriptors | Partly done | The TOEFL mode is live, with Build a Sentence marked by code and Email and Discussion on 0 to 5. There is no feature flag. The desk does not produce a 1 to 6 score. The prompts and `services/guard.js` describe the 1 to 6 section report only. |
+| 13 | Later | Add TOEIC Writing as a new mode | Done | The TOEIC mode is live. Questions 1 to 5 score 0 to 3, Questions 6 and 7 score 0 to 4, and Question 8 scores 0 to 5. No 0 to 200 score is produced. |
+
+The engine-fix sequence in the conclusion below is historical. Use the table above for current status.
 
 ## Conclusion
 
@@ -138,17 +142,17 @@ The verified texts also change the design direction. For IELTS, the grader can n
 
 | Short name | File or URL |
 |---|---|
-| `ielts_writing.md` | `/Users/liamle/Downloads/projects/writer/research_notes/TOEFL TOEIC IELTS PTE writing scoring/ielts_writing.md` |
-| IELTS descriptor text | `/Users/liamle/Downloads/projects/writer/research_notes/TOEFL TOEIC IELTS PTE writing scoring/_source/ielts-writing-band-descriptors-may2023.txt`; PDF at https://ielts.org/cdn/ielts-downloadable-assets/ielts-guidance-and-support/ielts-guides/ielts-writing-band-descriptors.pdf |
+| `ielts_writing.md` | `research_notes/TOEFL TOEIC IELTS PTE writing scoring/ielts_writing.md` |
+| IELTS descriptor text | `research_notes/TOEFL TOEIC IELTS PTE writing scoring/_source/ielts-writing-band-descriptors-may2023.txt`; PDF at https://ielts.org/cdn/ielts-downloadable-assets/ielts-guidance-and-support/ielts-guides/ielts-writing-band-descriptors.pdf |
 | IELTS format and scoring pages | https://ielts.org/take-a-test/test-types/ielts-academic-test/ielts-academic-format-writing ; https://ielts.org/take-a-test/test-types/ielts-general-training-test/ielts-general-training-format-writing ; https://ielts.org/take-a-test/your-results/ielts-scoring-in-detail |
-| `pte_writing.md` | `/Users/liamle/Downloads/projects/writer/research_notes/TOEFL TOEIC IELTS PTE writing scoring/pte_writing.md` |
+| `pte_writing.md` | `research_notes/TOEFL TOEIC IELTS PTE writing scoring/pte_writing.md` |
 | PTE Academic guide (25UK edition) | https://www.pearsonpte.com/ctf-assets/yqwtwibiobs4/40x09m160NQ0XsISDe24p2/6d759484ba4599a8c6d7698b7c910880/25UKPTE42_TT_Score_Guide.pdf |
 | PTE Core guide (January 2024) | https://www.pearsonpte.com/ctf-assets/yqwtwibiobs4/4YEY3FefBoAMjxZ94QkBP4/bc9c70ebbfc7b249ad6d21195e8ed0fc/PTE_Core_Score_Guide_Jan_24_V1.pdf |
 | PTE test pages and 2025 update | https://www.pearsonpte.com/pte-academic/test-format/writing ; https://www.pearsonpte.com/pte-core/test-format/speaking-writing.html ; https://www.pearsonpte.com/pte-updates-2025/ |
-| `toefl_writing.md` (earlier) | `/Users/liamle/Downloads/projects/writer/research_notes/TOEFL TOEIC IELTS PTE writing scoring/toefl_writing.md` |
-| `toefl_writing_gap_round.md` (supersedes earlier) | `/Users/liamle/Downloads/projects/writer/research_notes/TOEFL TOEIC IELTS PTE writing scoring/toefl_writing_gap_round.md` |
+| `toefl_writing.md` (earlier) | `research_notes/TOEFL TOEIC IELTS PTE writing scoring/toefl_writing.md` |
+| `toefl_writing_gap_round.md` (supersedes earlier) | `research_notes/TOEFL TOEIC IELTS PTE writing scoring/toefl_writing_gap_round.md` |
 | ETS TOEFL documents | https://www.ets.org/pdfs/toefl/toefl-ibt-test-overview.pdf ; https://www.ets.org/content/dam/ets-org/pdfs/toefl/toefl-ibt-test-specifications-2026.pdf ; https://www.ets.org/content/dam/ets-org/pdfs/toefl/teacher-faq.pdf ; https://www.mx.ets.org/content/dam/ets-org/pdfs/toefl/score-scale-update-2026.pdf ; https://toeflaccess.ets.org/help/en/articles/11758616-toefl-ibt-score-scale-update-what-you-need-to-know |
-| `toeic_writing.md` (earlier) | `/Users/liamle/Downloads/projects/writer/research_notes/TOEFL TOEIC IELTS PTE writing scoring/toeic_writing.md` |
-| `toeic_writing_gap_round.md` (supersedes earlier) | `/Users/liamle/Downloads/projects/writer/research_notes/TOEFL TOEIC IELTS PTE writing scoring/toeic_writing_gap_round.md` |
+| `toeic_writing.md` (earlier) | `research_notes/TOEFL TOEIC IELTS PTE writing scoring/toeic_writing.md` |
+| `toeic_writing_gap_round.md` (supersedes earlier) | `research_notes/TOEFL TOEIC IELTS PTE writing scoring/toeic_writing_gap_round.md` |
 | TOEIC documents | https://www.es.ets.org/pdfs/toeic/toeic-speaking-writing-examinee-handbook.pdf ; https://www.eu.ets.org/content/dam/ets-org/eu/pdfs/toeic/score-user-guide-speaking-writing.pdf ; https://www.pt.ets.org/content/dam/ets-org/pdfs/toeic/toeic-speaking-writing-score-descriptors.pdf |
-| Engine files | `/Users/liamle/Downloads/projects/writer/services/examConfig.js`, `score.js`, `validators.js`, `prompts.js`, `rubric.js`, `orchestrator.js`; `/Users/liamle/Downloads/projects/writer/public/app.js`; `/Users/liamle/Downloads/projects/writer/client/src/lib/exam.js` |
+| Engine files | `services/examConfig.js`, `score.js`, `validators.js`, `prompts.js`, `rubric.js`, `orchestrator.js`; `public/app.js`; `client/src/lib/exam.js` |
