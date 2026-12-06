@@ -223,6 +223,12 @@ async function evaluateBuild(payload, options, config, client) {
     throw error;
   }
   const submitted = Array.isArray(payload.answers) ? payload.answers : [];
+  // The key is shown in the report, so a submission must contain real tiles first.
+  if (!submitted.some((row) => Array.isArray(row) && row.some((tile) => String(tile || '').trim()))) {
+    const error = new Error('Place at least one tile before marking.');
+    error.status = 400;
+    throw error;
+  }
   const results = items.map((item, index) => {
     const attempt = Array.isArray(submitted[index]) ? submitted[index] : [];
     const correct = attempt.length === item.answer.length && attempt.every((tile, position) => normTile(tile) === normTile(item.answer[position]));
@@ -421,7 +427,7 @@ async function generateQuestion(payload, options = {}) {
 
   // Two attempts. Each attempt may retry on invalid content. The verifier can ask for one more.
   for (let attempt = 0; attempt < 2 && !composed; attempt += 1) {
-    const prompt = questions.buildQuestionPrompt({ ...input, topicHint: payload.topic || '' });
+    const prompt = questions.buildQuestionPrompt({ ...input, topicHint: String(payload.topic || '').replace(/\s+/g, ' ').trim().slice(0, 120) });
     const result = await runJsonAgent({
       client,
       model: config.slm,
@@ -462,7 +468,7 @@ async function generateQuestion(payload, options = {}) {
       check = await verify(config.model);
       traces.push(check.trace);
     }
-    verdict = check.data;
+    verdict = { ...check.data, unchecked: !check.trace.ok };
     if (verdict.ok) composed = candidate;
   }
 
@@ -471,7 +477,7 @@ async function generateQuestion(payload, options = {}) {
     usedFallback = true;
   }
 
-  const full = questions.buildPayload(input, composed, { verified: { ok: !usedFallback, fallback: usedFallback, issues: verdict.issues } });
+  const full = questions.buildPayload(input, composed, { verified: { ok: !usedFallback && !verdict.unchecked, fallback: usedFallback, unchecked: Boolean(verdict.unchecked), issues: verdict.issues } });
   await store.saveQuestion(full.id, input.mode, `${input.track}:${input.part}`, full);
   const { stimulus, ...rest } = full;
   return {

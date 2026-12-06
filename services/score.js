@@ -48,7 +48,8 @@ function getWordCount(text = '') {
   return String(text).trim().split(/\s+/).filter(Boolean).length;
 }
 
-const ABBREVIATIONS = /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|approx|No|Fig|Inc|Ltd|Co)\./gi;
+// Case-sensitive on purpose: a lowercase "no." or "co." ends a sentence.
+const ABBREVIATIONS = /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|Fig|Inc|Ltd|vs|etc|approx)\.|\b(?:e\.g|i\.e)\./g;
 
 // A sentence ends at . ! or ? followed by a space and then a capital letter, a digit, a quote or the end.
 // Decimals (4.5), initialisms (U.S.) and common abbreviations (Dr.) do not end one.

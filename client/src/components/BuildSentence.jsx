@@ -46,7 +46,7 @@ export default function BuildSentence({ items, value, onChange }) {
             </div>
             <div className="bank" role="group" aria-label="Tiles">
               {item.tiles.map((tile, index) => (
-                <button key={index} type="button" className="tile" disabled={slots.includes(index) || full} onClick={() => place(row, index)}>{tile}</button>
+                <button key={index} type="button" className="tile" aria-disabled={slots.includes(index) || full} onClick={() => { if (!slots.includes(index) && !full) place(row, index); }}>{tile}</button>
               ))}
             </div>
             <div className="build-row">

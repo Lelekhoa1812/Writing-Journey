@@ -125,6 +125,7 @@ export default function ChatDock({ context, report }) {
     const message = (text ?? input).trim();
     if (!message || busy) return;
     setInput('');
+    field.current?.focus();
     setBusy(true);
     setState((current) => ({ ...current, messages: [...current.messages, { role: 'user', content: message }] }));
     try {
@@ -161,7 +162,7 @@ export default function ChatDock({ context, report }) {
     <>
       <button ref={btn} type="button" className={`dock-btn ${dragging ? 'dragging' : ''}`} style={pos ? { left: pos.x, top: pos.y } : { right: 20, bottom: 20 }}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onKeyDown={onKeyDown}
-        aria-label="Writing tutor chat. Press Enter to open. Drag or use arrow keys to move." aria-expanded={open}>
+        aria-label="Writing tutor chat. Drag or use arrow keys to move." aria-expanded={open}>
         {open ? <X /> : <MessageSquare />}
       </button>
       {open ? (
@@ -169,7 +170,7 @@ export default function ChatDock({ context, report }) {
           <header className="dock-head">
             <strong>Tutor</strong>
             <span className="data faint">{context.mode} · {context.taskName}</span>
-            <button type="button" className="btn quiet small icon-btn" onClick={restart} aria-label="Start a new conversation" title="New conversation"><RotateCcw /></button>
+            <button type="button" className="btn quiet small icon-btn" onClick={restart} disabled={busy} aria-label="Start a new conversation" title="New conversation"><RotateCcw /></button>
             <button type="button" className="btn quiet small icon-btn" onClick={() => { setOpen(false); btn.current?.focus(); }} aria-label="Close chat"><X /></button>
           </header>
           <div className="dock-log" ref={log} aria-live="polite">

@@ -23,6 +23,8 @@ const VISION_CHAIN = Object.freeze([
 
 const MAX_DISPATCH = 7;
 const MAX_KEYS_PER_MODEL = 3;
+// One complete() call never runs longer than this, however many keys and models it tries.
+const CALL_BUDGET_MS = 110000;
 const PER_MINUTE = 30;
 const DEMOTE_MS = 120000;
 const RETIRE_MS = 600000;
@@ -330,13 +332,14 @@ class NimPool {
     const messages = buildMessages({ ...request, images });
     let dispatched = 0;
     let lastStatus = 'none';
+    const deadline = Date.now() + (request.budgetMs || CALL_BUDGET_MS);
 
     for (const model of chain) {
-      if (dispatched >= MAX_DISPATCH) break;
+      if (dispatched >= MAX_DISPATCH || deadline - Date.now() < 4000) break;
       const queue = this.rank(model);
       let tried = 0;
       let omitFormat = false;
-      while (queue.length && dispatched < MAX_DISPATCH && tried < MAX_KEYS_PER_MODEL) {
+      while (queue.length && dispatched < MAX_DISPATCH && tried < MAX_KEYS_PER_MODEL && deadline - Date.now() >= 4000) {
         const slot = queue.shift();
         if (!this.pace(slot)) continue;
         dispatched += 1;
@@ -351,7 +354,7 @@ class NimPool {
           temperature: request.temperature,
         });
         try {
-          const parsed = await readCompletion(await this.dispatch(slot, body, request.timeoutMs));
+          const parsed = await readCompletion(await this.dispatch(slot, body, Math.min(request.timeoutMs || 90000, Math.max(deadline - Date.now(), 4000))));
           const text = cleanText(parsed.text);
           if (!text && !parsed.toolCalls.length) {
             lastStatus = 'empty';

@@ -313,17 +313,39 @@ async function recallMemories(learnerId, limit = 12) {
 }
 
 async function forgetLearner(learnerId) {
+  let ok = true;
+  const client = redis();
+  const prefix = `wj:s:${learnerId}:`;
+  if (client) {
+    const cleared = await safely('forgetSessions', async () => {
+      let cursor = 0;
+      let rounds = 0;
+      do {
+        const [next, keys] = await client.scan(cursor, { match: `${prefix}*`, count: 100 });
+        if (keys?.length) await client.del(...keys);
+        cursor = Number(next);
+        rounds += 1;
+      } while (cursor !== 0 && rounds < 20);
+      return true;
+    }, false);
+    if (!cleared) ok = false;
+  }
+  for (const map of [memory.lists, memory.kv]) {
+    for (const key of [...map.keys()]) if (key.startsWith(prefix)) map.delete(key);
+  }
   if (!pool()) {
     memory.attempts = memory.attempts.filter((item) => item.learnerId !== learnerId);
     memory.memories = memory.memories.filter((item) => item.learnerId !== learnerId);
-    return;
+    return ok;
   }
-  await safely('forgetLearner', async () => {
+  const done = await safely('forgetLearner', async () => {
     await ensureSchema();
     await pool().query('DELETE FROM wj_attempts WHERE learner_id = $1', [learnerId]);
     await pool().query('DELETE FROM wj_memories WHERE learner_id = $1', [learnerId]);
     await pool().query('DELETE FROM wj_learners WHERE id = $1', [learnerId]);
-  });
+    return true;
+  }, false);
+  return ok && done;
 }
 
 // ── Generated question cache ────────────────────────────────────────────────

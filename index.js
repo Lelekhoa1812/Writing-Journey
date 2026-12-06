@@ -38,7 +38,12 @@ app.set('trust proxy', 1);
 function readCookie(req, name) {
   const header = req.headers.cookie || '';
   const match = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.slice(name.length + 1)) : '';
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match.slice(name.length + 1));
+  } catch {
+    return '';
+  }
 }
 
 // The learner id lives in an httpOnly cookie. The body can never choose it.
@@ -74,13 +79,24 @@ function limited(name) {
   };
 }
 
+// Past this the function would be killed with no reply, so answer first.
+function deadline(ms) {
+  return (req, res, next) => {
+    const timer = setTimeout(() => {
+      if (!res.headersSent) res.status(504).json({ error: 'That took too long. Nothing was lost. Try again.' });
+    }, ms);
+    res.on('close', () => clearTimeout(timer));
+    next();
+  };
+}
+
 function tooLong(body, field, max) {
   return typeof body?.[field] === 'string' && body[field].length > max;
 }
 
 function fail(res, error, message) {
   const status = Number(error?.status) >= 400 && Number(error.status) < 600 ? Number(error.status) : 500;
-  return res.status(status).json({ error: status === 500 ? message : error.message, details: status === 500 ? error.message : undefined });
+  return res.status(status).json({ error: status === 500 ? message : error.message });
 }
 
 app.get('/health', async (req, res) => {
@@ -108,7 +124,7 @@ const clientDist = path.join(__dirname, 'client', 'dist');
 app.use(express.static(clientDist));
 app.get('/', (req, res) => res.status(503).type('text').send('The client is not built. Run npm run build.'));
 
-app.post('/evaluate', identify, limited('evaluate'), async (req, res) => {
+app.post('/evaluate', deadline(270000), identify, limited('evaluate'), async (req, res) => {
   try {
     const body = req.body || {};
     const hasTiles = Array.isArray(body.answers);
@@ -125,7 +141,7 @@ app.post('/evaluate', identify, limited('evaluate'), async (req, res) => {
   }
 });
 
-app.post('/generate-question', identify, limited('question'), async (req, res) => {
+app.post('/generate-question', deadline(270000), identify, limited('question'), async (req, res) => {
   try {
     if (!req.body?.mode || !req.body?.part) {
       return res.status(400).json({ error: 'Mode and writing task are required.' });
@@ -137,7 +153,7 @@ app.post('/generate-question', identify, limited('question'), async (req, res) =
   }
 });
 
-app.post('/chat-assist', identify, limited('chat'), async (req, res) => {
+app.post('/chat-assist', deadline(270000), identify, limited('chat'), async (req, res) => {
   try {
     if (!req.body?.message) {
       return res.status(400).json({ error: 'Message is required.' });
@@ -154,11 +170,11 @@ app.post('/chat-assist', identify, limited('chat'), async (req, res) => {
 
 app.post('/chat-reset', identify, async (req, res) => {
   const sessionId = String(req.body?.sessionId || '');
-  if (/^[A-Za-z0-9_-]{8,64}$/.test(sessionId)) await store.clearSession(sessionId);
+  if (/^[A-Za-z0-9_-]{8,64}$/.test(sessionId)) await store.clearSession(`${req.learnerId}:${sessionId}`);
   return res.json({ ok: true });
 });
 
-app.post('/tts', identify, limited('tts'), async (req, res) => {
+app.post('/tts', deadline(90000), identify, limited('tts'), async (req, res) => {
   try {
     const text = String(req.body?.text || '');
     if (!text.trim()) return res.status(400).json({ error: 'Text is required.' });
@@ -181,7 +197,8 @@ app.post('/tts', identify, limited('tts'), async (req, res) => {
 
 // A learner can erase everything the desk remembers about them.
 app.delete('/memory', identify, async (req, res) => {
-  await store.forgetLearner(req.learnerId);
+  const ok = await store.forgetLearner(req.learnerId);
+  if (!ok) return res.status(502).json({ error: 'The desk could not erase everything just now. Try again shortly.' });
   return res.json({ ok: true });
 });
 

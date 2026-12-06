@@ -153,8 +153,10 @@ async function synthesize(input, options = {}) {
   const model = options.model || process.env.FISH_AUDIO_TTS_MODEL || DEFAULT_MODEL;
   const chunks = splitChunks(text);
   const parts = [];
+  const deadline = Date.now() + (options.budgetMs || 60000);
   // A short sequential run keeps each key under its pace and preserves sentence order.
   for (const chunk of chunks) {
+    if (Date.now() > deadline) throw Object.assign(new Error('Speech took too long.'), { code: 'tts_unavailable' });
     parts.push(await speakChunk(keys, chunk, { ...options, model }));
   }
   return { audio: Buffer.concat(parts), chunks: chunks.length, chars: text.length, model };

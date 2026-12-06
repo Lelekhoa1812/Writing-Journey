@@ -43,7 +43,7 @@ export default function App() {
   const [stage, setStage] = useState(0);
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [timer, setTimer] = useState({ left: 0, on: false, base: 0 });
+  const [timer, setTimer] = useState({ left: 0, on: false, base: 0, endAt: 0 });
   const sheetRef = useRef(null);
   const sheetWrapRef = useRef(null);
 
@@ -84,14 +84,18 @@ export default function App() {
 
   useEffect(() => {
     if (!task) return;
-    setTimer({ left: task.timeMinutes * 60, on: false, base: task.timeMinutes * 60 });
+    setTimer({ left: task.timeMinutes * 60, on: false, base: task.timeMinutes * 60, endAt: 0 });
     setError('');
     document.title = `${activeMode} ${task.label} · Writing Journey`;
   }, [key, task?.timeMinutes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!timer.on) return undefined;
-    const id = setInterval(() => setTimer((current) => (current.left <= 1 ? { ...current, left: 0, on: false } : { ...current, left: current.left - 1 })), 1000);
+    const id = setInterval(() => setTimer((current) => {
+      // Measured against the clock, so a throttled background tab cannot run slow.
+      const left = Math.max(0, Math.ceil((current.endAt - Date.now()) / 1000));
+      return left === 0 ? { ...current, left: 0, on: false } : { ...current, left };
+    }), 500);
     return () => clearInterval(id);
   }, [timer.on]);
 
@@ -121,7 +125,7 @@ export default function App() {
     return null;
   }, [task, isBuild, words, sentences]);
 
-  const canMark = isBuild ? Boolean(generated?.id) && allPlaced(tileRows) : words > 0 && (custom ? true : true);
+  const canMark = isBuild ? Boolean(generated?.id) && allPlaced(tileRows) : words > 0 && questionText.trim().length > 0;
 
   async function onGenerate() {
     setGenerating(true);
@@ -169,7 +173,13 @@ export default function App() {
 
   async function onForget() {
     if (!window.confirm('Erase everything the desk remembers about you, including past marks and tutor notes? This cannot be undone.')) return;
-    try { await forgetMe(); setError(''); } catch (err) { setError(err.message); }
+    try {
+      await forgetMe();
+      try {
+        Object.keys(localStorage).filter((name) => name.startsWith('wj-') && name !== 'wj-theme').forEach((name) => localStorage.removeItem(name));
+      } catch { /* storage may be blocked */ }
+      window.location.reload();
+    } catch (err) { setError(err.message); }
   }
 
   if (!catalog) {
@@ -251,7 +261,7 @@ export default function App() {
             <h2 style={{ margin: 0 }}>Timer</h2>
             <p className={`clock ${timer.left === 0 && timer.base ? 'up' : ''}`} id="timer-clock" role="timer" aria-live="off">{clock(timer.left)}</p>
             <div className="row">
-              <button type="button" id="timer-toggle" className="btn small" onClick={() => setTimer((current) => ({ ...current, on: !current.on && current.left > 0 }))} disabled={timer.left === 0}>{timer.on ? <><Pause />Pause</> : <><Play />Start</>}</button>
+              <button type="button" id="timer-toggle" className="btn small" onClick={() => setTimer((current) => { const on = !current.on && current.left > 0; return { ...current, on, endAt: on ? Date.now() + current.left * 1000 : 0 }; })} disabled={timer.left === 0}>{timer.on ? <><Pause />Pause</> : <><Play />Start</>}</button>
               <button type="button" className="btn quiet small" onClick={() => setTimer((current) => ({ ...current, left: current.base, on: false }))} aria-label="Reset timer"><RotateCcw /></button>
             </div>
             {timer.left === 0 && timer.base ? <p className="data" style={{ color: 'var(--bad)' }} role="status">Time is up</p> : null}
@@ -266,7 +276,7 @@ export default function App() {
                 {!isBuild ? (
                   <button type="button" className="btn quiet small" aria-pressed={Boolean(custom)} onClick={() => patch({ customOpen: !custom })}>{custom ? 'Use a generated prompt' : 'Use my own prompt'}</button>
                 ) : null}
-                <button type="button" id="generate-question-btn" className="btn primary small" onClick={onGenerate} disabled={generating}><Sparkles />{generating ? 'Writing the item' : generated ? 'New prompt' : isBuild ? 'Generate a set' : 'Generate a prompt'}</button>
+                <button type="button" id="generate-question-btn" className="btn primary small" onClick={onGenerate} disabled={generating || marking}><Sparkles />{generating ? 'Writing the item' : generated ? 'New prompt' : isBuild ? 'Generate a set' : 'Generate a prompt'}</button>
               </div>
               <div className="panel-body">
                 {generating ? <div className="scan" role="status" aria-label="Generating" /> : null}
@@ -322,7 +332,7 @@ export default function App() {
               <div className="statusbar" style={{ borderTop: '1px solid var(--line)' }}>
                 {error ? <p className="error" role="alert" style={{ flex: '1 1 100%' }}>{error}</p> : null}
                 <span className="data faint">{isBuild ? 'Scored by code against the keyed sentences' : 'Scored by a panel of specialist agents'}</span>
-                <button type="button" id="evaluate-btn" className="btn primary spacer" onClick={onMark} disabled={!canMark || marking}>{marking ? 'Marking' : isBuild ? 'Check my sentences' : 'Mark my draft'}</button>
+                <button type="button" id="evaluate-btn" className="btn primary spacer" onClick={onMark} disabled={!canMark || marking || generating}>{marking ? 'Marking' : isBuild ? 'Check my sentences' : 'Mark my draft'}</button>
               </div>
             </section>
           </div>

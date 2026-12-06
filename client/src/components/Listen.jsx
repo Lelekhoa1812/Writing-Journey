@@ -4,6 +4,8 @@ import { speak } from '../lib/api';
 
 const cache = new Map();
 let current = null;
+let ticket = 0;
+const CACHE_MAX = 12;
 
 function stopCurrent() {
   if (current) { current.audio.pause(); current.done(); current = null; }
@@ -14,18 +16,29 @@ export default function Listen({ text, label = 'Listen', small = true }) {
   const [state, setState] = useState('idle');
   const [note, setNote] = useState('');
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; if (current?.owner === alive) stopCurrent(); }, []);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; if (current?.owner === alive) stopCurrent(); }; }, []);
 
   async function toggle() {
     if (state === 'playing') { stopCurrent(); return; }
     if (state === 'loading' || !text?.trim()) return;
     stopCurrent();
+    const mine = ++ticket;
     setNote('');
     setState('loading');
     try {
       const key = text.slice(0, 1500);
       let url = cache.get(key);
-      if (!url) { url = URL.createObjectURL(await speak(key)); cache.set(key, url); }
+      if (!url) {
+        url = URL.createObjectURL(await speak(key));
+        cache.set(key, url);
+        if (cache.size > CACHE_MAX) {
+          const oldest = cache.keys().next().value;
+          URL.revokeObjectURL(cache.get(oldest));
+          cache.delete(oldest);
+        }
+      }
+      // Another Listen started while this one loaded. Only the newest may play.
+      if (mine !== ticket) { if (alive.current) setState('idle'); return; }
       if (!alive.current) return;
       const audio = new Audio(url);
       const done = () => alive.current && setState('idle');

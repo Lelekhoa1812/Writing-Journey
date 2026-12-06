@@ -75,7 +75,21 @@ test('DELETE /memory erases the learner and chat-reset clears a session', async 
   const gone = await fetch(`${base}/memory`, { method: 'DELETE', headers: { cookie } });
   assert.equal(gone.status, 200);
   assert.equal((await store.recallMemories('b'.repeat(24), 5)).length, 0);
-  await store.appendTurns('session-reset01', [{ role: 'user', content: 'hi' }]);
+  await store.appendTurns(`${'b'.repeat(24)}:session-reset01`, [{ role: 'user', content: 'hi' }]);
   await post('/chat-reset', { sessionId: 'session-reset01' }, { cookie });
-  assert.equal((await store.loadSession('session-reset01')).turns.length, 0);
+  assert.equal((await store.loadSession(`${'b'.repeat(24)}:session-reset01`)).turns.length, 0);
+});
+
+test('a malformed cookie is replaced instead of crashing', async () => {
+  const res = await post('/chat-assist', {}, { cookie: 'wj_lid=%E0%A4%A' });
+  assert.equal(res.status, 400);
+  assert.ok((res.headers.get('set-cookie') || '').includes('wj_lid='));
+});
+
+test('erasing a learner also erases their chat sessions', async () => {
+  const id = 'c'.repeat(24);
+  await store.appendTurns(`${id}:session-gone01`, [{ role: 'user', content: 'hi' }]);
+  const gone = await fetch(`${base}/memory`, { method: 'DELETE', headers: { cookie: `wj_lid=${id}` } });
+  assert.equal(gone.status, 200);
+  assert.equal((await store.loadSession(`${id}:session-gone01`)).turns.length, 0);
 });

@@ -224,3 +224,9 @@ test('planning notes reach the specialist agents', async () => {
   );
   assert.ok(seen.some((user) => user.includes('Point then a local example.')));
 });
+
+test('countSentences treats a lowercase "no." as a sentence end but keeps Dr. and decimals', () => {
+  const { countSentences } = require('../services/score');
+  assert.equal(countSentences('I said no. Then I left.'), 2);
+  assert.equal(countSentences('Dr. Lee measured 4.5 units. It worked.'), 2);
+});

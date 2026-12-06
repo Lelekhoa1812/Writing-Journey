@@ -262,8 +262,10 @@ async function runChatTurn(payload = {}, options = {}) {
   }
   const config = options.getConfig ? options.getConfig(options) : { timeoutMs: 60000 };
   const client = options.client || getNimPool();
-  const sessionId = cleanSessionId(payload.sessionId);
   const learnerId = payload.learnerId || '';
+  const sessionId = cleanSessionId(payload.sessionId);
+  // Stored under the learner, so one learner can never read or clear another's window.
+  const scoped = `${learnerId || 'anon'}:${sessionId}`;
   const evaluation = payload.evaluationContext && typeof payload.evaluationContext === 'object' ? payload.evaluationContext : null;
   const snapshot = compactEvaluation(evaluation);
   const mode = normalizeMode(payload.mode || evaluation?.mode);
@@ -271,11 +273,11 @@ async function runChatTurn(payload = {}, options = {}) {
   const part = getTaskConfig(mode, payload.part || evaluation?.part, track).id;
   const active = { exam: mode, track, task: part };
 
-  const stored = await store.loadSession(sessionId);
+  const stored = await store.loadSession(scoped);
   // The server owns the window. A client-supplied history is used only when the store has nothing.
   const base = stored.turns.length || stored.summary ? stored.turns : (Array.isArray(payload.history) ? payload.history : []);
   const folded = await compactIfNeeded({
-    sessionId,
+    sessionId: scoped,
     turns: base,
     summary: stored.summary,
     client,
@@ -325,7 +327,7 @@ async function runChatTurn(payload = {}, options = {}) {
   }
 
   const reply = String(result.text || '').trim();
-  await store.appendTurns(sessionId, [
+  await store.appendTurns(scoped, [
     { role: 'user', content: message },
     { role: 'assistant', content: reply },
   ]);

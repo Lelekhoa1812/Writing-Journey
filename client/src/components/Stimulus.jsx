@@ -26,7 +26,7 @@ export default function Stimulus({ item }) {
       <div className="statusbar" style={{ padding: 0 }}>
         <Listen text={paragraphs.join(' ')} label="Listen" />
         <span className={`data verified ${fallback ? 'fallback' : ''}`}>
-          {fallback ? 'Stock item, model draft was rejected' : 'Checked against the format rules'}
+          {fallback ? 'Stock item, model draft was rejected' : item.verified?.unchecked ? 'Not independently checked' : 'Checked against the format rules'}
         </span>
       </div>
     </div>

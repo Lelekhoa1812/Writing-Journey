@@ -99,14 +99,14 @@ test('turns are stored and replayed on the next request', async () => {
   }]);
   const first = await runChatTurn({ message: 'First question', sessionId: 'session-aaaa1111', mode: 'IELTS', part: '2' }, { client });
   await runChatTurn({ message: 'Second question', sessionId: first.sessionId, mode: 'IELTS', part: '2' }, { client });
-  const stored = await store.loadSession(first.sessionId);
+  const stored = await store.loadSession(`anon:${first.sessionId}`);
   assert.equal(stored.turns.length, 4);
 });
 
 test('a long session folds old turns into a summary and stays bounded', async () => {
   const sessionId = 'session-bbbb2222';
   for (let i = 0; i < COMPACT_AT + 4; i += 1) {
-    await store.appendTurns(sessionId, [{ role: 'user', content: `question ${i}` }, { role: 'assistant', content: `answer ${i}` }]);
+    await store.appendTurns(`anon:${sessionId}`, [{ role: 'user', content: `question ${i}` }, { role: 'assistant', content: `answer ${i}` }]);
   }
   let summarised = false;
   const client = scriptedClient([(request) => {
@@ -116,14 +116,14 @@ test('a long session folds old turns into a summary and stays bounded', async ()
   const result = await runChatTurn({ message: 'Another one', sessionId, mode: 'IELTS', part: '2' }, { client });
   assert.equal(summarised, true);
   assert.equal(result.window.compacted, true);
-  const stored = await store.loadSession(sessionId);
+  const stored = await store.loadSession(`anon:${sessionId}`);
   assert.match(stored.summary, /many questions/);
   assert.ok(stored.turns.length <= KEEP_TURNS + 2);
 });
 
 test('if summarising fails, the request still succeeds with a bounded window', async () => {
   const sessionId = 'session-cccc3333';
-  for (let i = 0; i < COMPACT_AT + 4; i += 1) await store.appendTurns(sessionId, [{ role: 'user', content: `q${i}` }]);
+  for (let i = 0; i < COMPACT_AT + 4; i += 1) await store.appendTurns(`anon:${sessionId}`, [{ role: 'user', content: `q${i}` }]);
   const client = scriptedClient([(request) => {
     if (/maintain a short memory/.test(request.messages[0].content)) throw new Error('summary model down');
     return say('Still answered.');
@@ -143,7 +143,7 @@ test('a model outage returns a degraded reply and keeps the session clean', asyn
   const client = { async complete() { throw Object.assign(new Error('exhausted'), { code: 'nim_exhausted' }); } };
   const result = await runChatTurn({ message: 'Hello', sessionId: 'session-dddd4444', mode: 'IELTS', part: '2' }, { client });
   assert.equal(result.degraded, true);
-  assert.equal((await store.loadSession('session-dddd4444')).turns.length, 0);
+  assert.equal((await store.loadSession('anon:session-dddd4444')).turns.length, 0);
 });
 
 test('remember_fact is capped per turn and needs a learner', async () => {
