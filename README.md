@@ -1,12 +1,16 @@
-# Writing Journey
+# Writer
 
-Writing Journey is a practice desk for the writing sections of four English exams: **IELTS** (Academic and General Training), **PTE** (Academic and Core), **TOEFL iBT** (2026 format) and **TOEIC Writing**. It generates exam-format prompts, marks a draft against each exam's published criteria, returns corrections, a model answer and a practice plan, reads results aloud, and keeps a tutor chat that remembers the learner.
+Writer is a practice desk for the writing sections of four English exams: **IELTS** (Academic and General Training), **PTE** (Academic and Core), **TOEFL iBT** (2026 format) and **TOEIC Writing**. It generates exam-format questions, marks an answer against each exam's published criteria, returns corrections, a model answer and a practice plan, reads results aloud, and keeps a tutor chat that remembers the learner.
 
 Live demo: https://writer-three-mocha.vercel.app
 
+## Naming
+
+The product is called Writer. Its storage and protocol identifiers keep the `wj` prefix (localStorage keys `wj-*`, Redis keys `wj:*`, Postgres tables `wj_*`, the `wj_lid` cookie and `WJ_*` variables), because renaming them would orphan existing learner data and configuration.
+
 ## What it does
 
-- **Exam-faithful prompts.** Each prompt follows the exam's wording and structure. IELTS Academic Task 1 charts are drawn by the server from validated data, and the figures are computed by code. TOEFL Build a Sentence is a tile builder. Topics are chosen in code and skip the 14 most recent themes for that list.
+- **Exam-faithful questions.** Each question follows the exam's wording and structure. IELTS Academic Task 1 charts are drawn by the server from validated data, and the figures are computed by code. TOEFL Build a Sentence is a tile builder. Topics are chosen in code and skip the 14 most recent themes for that list.
 - **Marking that follows each exam.** IELTS scores four criteria as whole bands from 0 to 9 and rounds their mean to the nearest half band. PTE uses integer trait points that add up, with the Content and Form gates and the word-count rules. TOEFL and TOEIC give one holistic score on the published task scale. All scores are practice estimates. The desk does not convert to official reporting scales (TOEFL 1 to 6, TOEIC 0 to 200, PTE 10 to 90).
 - **Specialist agents.** Input analysis, examiner, diagnosis, correction, model answer, learning plan and synthesis run as separate agents, each with a JSON contract. Code measures word and sentence counts; models do not count. Build a Sentence is marked by code against a keyed sentence, and an agent writes the explanations only.
 - **Chart images.** An IELTS chart image can be attached to a submission. A vision model reads it.
@@ -114,7 +118,7 @@ Rate limits are per learner. The same limit applies per address at three times t
 |---|---|---|---|
 | `GET /health` | None | None | Key counts and store status |
 | `GET /catalog` | None (cached 5 minutes) | None | Exams, tracks and tasks |
-| `POST /generate-question` | 40 an hour | 270 s | A validated, format-checked prompt. Needs `mode` and `part`. |
+| `POST /generate-question` | 40 an hour | 270 s | A validated, format-checked question. Needs `mode` and `part`. |
 | `POST /evaluate` | 20 an hour | 270 s | A mark sheet. Takes `answer` (12,000 characters at most), `question` (6,000), `notes` (2,000) and `image` (4 MB at most). Build a Sentence takes `answers` and a `questionId`. |
 | `POST /chat-assist` | 40 every 10 minutes | 270 s | One tutor turn. `message` is 2,000 characters at most. |
 | `POST /chat-reset` | None | None | Clears one chat session |

@@ -9,7 +9,7 @@ import { evaluate, forgetMe, generateQuestion, getCatalog } from './lib/api';
 import { clock, limitText, safeGet, safeSet, sentenceCount, taskOf, trackOf, wordCount } from './lib/exam';
 import { exportPdf } from './lib/pdf';
 
-const MARK_STAGES = ['Reading the prompt and your draft', 'Scoring against the published descriptors', 'Diagnosing the causes of each error', 'Correcting the draft and writing a model', 'Planning your next practice'];
+const MARK_STAGES = ['Reading the question and my answer', 'Scoring against the published descriptors', 'Diagnosing the causes of each error', 'Correcting the answer and writing a model', 'Planning your next practice'];
 const MAX_IMAGE = 3 * 1024 * 1024;
 
 const draftKey = (mode, track, part) => `${mode}:${track}:${part}`;
@@ -91,7 +91,7 @@ export default function App() {
     if (!task) return;
     setTimer({ left: task.timeMinutes * 60, on: false, base: task.timeMinutes * 60, endAt: 0 });
     setError('');
-    document.title = `${activeMode} ${task.label} · Writing Journey`;
+    document.title = `${activeMode} ${task.label} · Writer`;
   }, [key, task?.timeMinutes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -209,10 +209,10 @@ export default function App() {
     <>
       <header className="topbar">
         <svg className="brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-          <path className="mark-ink" fillRule="evenodd" d="M16 6H48V34L32 58L16 34Z M30.5 26H33.5V46H30.5Z" />
+          <path className="mark-ink" fillRule="evenodd" d="M32 57C28 42 24 30 12 20L12 13C12 10 14 8 17 8L47 8C50 8 52 10 52 13L52 20C40 30 36 42 32 57Z M30.5 17H33.5V54H30.5Z" />
           <circle className="mark-accent" cx="32" cy="17" r="3.5" />
         </svg>
-        <h1 className="brand">Writing <b>Journey</b></h1>
+        <h1 className="brand">Writer</h1>
         <div className="tabs" role="tablist" aria-label="Exam">
           {Object.keys(catalog).map((m) => (
             <button key={m} id={`mode-${m}`} role="tab" type="button" aria-selected={m === activeMode} onClick={() => setMode(m)}>{m}</button>
@@ -281,11 +281,11 @@ export default function App() {
           <div className="workspace">
             <section className="panel" aria-labelledby="prompt-title">
               <div className="panel-head">
-                <h2 id="prompt-title">Prompt</h2>
+                <h2 id="prompt-title">Question Generator</h2>
                 {!isBuild ? (
-                  <button type="button" className="btn quiet small" aria-pressed={Boolean(custom)} onClick={() => patch({ customOpen: !custom })}>{custom ? 'Use a generated prompt' : 'Use my own prompt'}</button>
+                  <button type="button" className="btn quiet small" aria-pressed={Boolean(custom)} onClick={() => patch({ customOpen: !custom })}>{custom ? 'Use a generated question' : 'Prompt my own question'}</button>
                 ) : null}
-                <button type="button" id="generate-question-btn" className="btn primary small" onClick={onGenerate} disabled={generating || marking}><Sparkles />{generating ? 'Writing the item' : generated ? 'New prompt' : isBuild ? 'Generate a set' : 'Generate a prompt'}</button>
+                <button type="button" id="generate-question-btn" className="btn primary small" onClick={onGenerate} disabled={generating || marking}><Sparkles />{generating ? 'Writing the item' : generated ? 'New question' : isBuild ? 'Generate a set' : 'Generate a question'}</button>
               </div>
               <div className="panel-body">
                 {generating ? <div className="scan" role="status" aria-label="Generating" /> : null}
@@ -307,14 +307,14 @@ export default function App() {
                 ) : generated ? (
                   <Stimulus item={generated} />
                 ) : (
-                  <div className="hint">{isBuild ? 'Generate a practice set. Each item gives you tiles to arrange into one sentence.' : `Generate an ${activeMode} ${task.label} prompt, or use your own. The prompt matches the official format.`}</div>
+                  <div className="hint">{isBuild ? 'Generate a practice set. Each item gives you tiles to arrange into one sentence.' : `Generate an ${activeMode} ${task.label} question, or prompt your own. The question matches the official format.`}</div>
                 )}
               </div>
             </section>
 
             <section className="panel" aria-labelledby="draft-title">
               <div className="panel-head">
-                <h2 id="draft-title">{isBuild ? 'Build the sentences' : 'Your draft'}</h2>
+                <h2 id="draft-title">{isBuild ? 'Build the sentences' : 'My Answer'}</h2>
                 {!isBuild && answer ? <button type="button" className="btn quiet small" onClick={() => patch({ answer: '' })}>Clear</button> : null}
               </div>
               {isBuild ? (
@@ -323,16 +323,16 @@ export default function App() {
                 </div>
               ) : (
                 <div className="editor">
-                  <textarea id="answer-input" className="textarea" value={answer} onChange={(event) => patch({ answer: event.target.value })} placeholder={task.oneSentence ? 'Write one sentence.' : 'Write your answer here.'} aria-label="Your draft" spellCheck lang="en" />
+                  <textarea id="answer-input" className="textarea" value={answer} onChange={(event) => patch({ answer: event.target.value })} placeholder={task.oneSentence ? 'Write one sentence.' : 'Write your answer here.'} aria-label="My Answer" spellCheck lang="en" />
                   <div className="statusbar">
                     <span className="data num" id="word-count">{words} words</span>
                     {task.minWords ? <span className="meter" aria-hidden="true"><i style={{ width: `${Math.min(100, (words / task.minWords) * 100)}%` }} /></span> : null}
                     {gate ? <span className={`data gate ${gate.ok ? 'ok' : ''}`} role="status">{gate.text}</span> : null}
                   </div>
                   <details className="notes">
-                    <summary className="data soft" style={{ cursor: 'pointer' }}>Planning notes for the examiner</summary>
+                    <summary className="data soft" style={{ cursor: 'pointer' }}>Planner note</summary>
                     <label className="field" style={{ marginTop: '0.75rem' }}>
-                      <span className="sr-only">Planning notes</span>
+                      <span className="sr-only">Planner note</span>
                       <textarea className="textarea" rows={3} maxLength={2000} value={draft.notes || ''} onChange={(event) => patch({ notes: event.target.value })} placeholder="Your outline or plan, if you made one." />
                     </label>
                   </details>
@@ -340,8 +340,8 @@ export default function App() {
               )}
               <div className="statusbar" style={{ borderTop: '1px solid var(--line)' }}>
                 {error ? <p className="error" role="alert" style={{ flex: '1 1 100%' }}>{error}</p> : null}
-                <span className="data faint">{isBuild ? 'Scored by code against the keyed sentences' : 'Scored by a panel of specialist agents'}</span>
-                <button type="button" id="evaluate-btn" className="btn primary spacer" onClick={onMark} disabled={!canMark || marking || generating}>{marking ? 'Marking' : isBuild ? 'Check my sentences' : 'Mark my draft'}</button>
+                <span className="data faint">{isBuild ? 'Scored by code against the keyed sentences' : 'Scored by a specialist agent against official grading standards'}</span>
+                <button type="button" id="evaluate-btn" className="btn primary spacer" onClick={onMark} disabled={!canMark || marking || generating}>{marking ? 'Marking' : isBuild ? 'Check my sentences' : 'Mark my answer'}</button>
               </div>
             </section>
           </div>
@@ -350,7 +350,7 @@ export default function App() {
             <div className="sheet-wrap" ref={sheetWrapRef}>
               {marking ? (
                 <div className="progress" role="status" aria-live="polite">
-                  <h2 style={{ fontWeight: 300, fontSize: '1.5rem', letterSpacing: '-0.02em' }}>{isBuild ? 'Checking your sentences' : 'Marking your draft'}</h2>
+                  <h2 style={{ fontWeight: 300, fontSize: '1.5rem', letterSpacing: '-0.02em' }}>{isBuild ? 'Checking your sentences' : 'Marking my answer'}</h2>
                   <div className="scan" />
                   {!isBuild ? (
                     <ol>{MARK_STAGES.map((text, index) => <li key={text} className={index === stage ? 'on' : ''}>{text}</li>)}</ol>
