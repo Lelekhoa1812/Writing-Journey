@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Moon, Pause, Play, RotateCcw, Sparkles, Sun, Trash2 } from 'lucide-react';
+import { ImagePlus, Moon, Pause, PanelLeftClose, PanelLeftOpen, Play, RotateCcw, Sparkles, Sun, Trash2 } from 'lucide-react';
 import BuildSentence, { allPlaced, tilesToAnswers } from './components/BuildSentence';
 import ChatDock from './components/ChatDock';
 import Listen from './components/Listen';
@@ -37,6 +37,7 @@ export default function App() {
   const [parts, setParts] = useState({});
   const [targets, setTargets] = useState({});
   const [theme, setTheme] = useState(readTheme);
+  const [panelCollapsed, setPanelCollapsed] = useState(() => safeGet('wj-panel-collapsed', '0') === '1');
   const [drafts, setDrafts] = useState({});
   // Busy and error state belong to the task they started on, so switching tasks never shows another task's progress.
   const [busy, setBusy] = useState({});
@@ -83,6 +84,25 @@ export default function App() {
     if (saved && !drafts[key]?.answer) patch({ answer: saved });
   }, [key, task]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (task) safeSet(`wj-draft:${key}`, draft.answer || ''); }, [draft.answer, key, task]);
+
+  useEffect(() => { safeSet('wj-panel-collapsed', panelCollapsed ? '1' : '0'); }, [panelCollapsed]);
+  useEffect(() => {
+    // Ctrl or Cmd with backslash. Not a character anyone types into the draft.
+    const onKey = (event) => {
+      if (event.key !== '\\' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      togglePanel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // Hiding the panel removes the focused control inside it, so move focus to the toggle.
+  function togglePanel() {
+    const focusInside = Boolean(document.getElementById('rail-body')?.contains(document.activeElement));
+    setPanelCollapsed((value) => !value);
+    if (focusInside) window.requestAnimationFrame(() => document.getElementById('panel-toggle')?.focus());
+  }
 
   useEffect(() => { safeSet('wj-mode', activeMode); }, [activeMode]);
   useEffect(() => { safeSet('wj-tracks', JSON.stringify(tracks)); }, [tracks]);
@@ -224,8 +244,15 @@ export default function App() {
         </div>
       </header>
 
-      <div className="desk">
-        <aside className="rail" aria-label="Task setup">
+      <div className={`desk${panelCollapsed ? ' panel-collapsed' : ''}`}>
+        <aside className={`rail${panelCollapsed ? ' is-collapsed' : ''}`} aria-label="Task setup">
+          <div className="rail-head">
+            <button type="button" id="panel-toggle" className="btn quiet icon-btn panel-toggle" aria-expanded={!panelCollapsed} aria-controls="rail-body" aria-label={panelCollapsed ? 'Expand panel' : 'Collapse panel'} title={panelCollapsed ? 'Expand panel (Ctrl+\\)' : 'Collapse panel (Ctrl+\\)'} onClick={togglePanel}>
+              {panelCollapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+            </button>
+            {panelCollapsed ? <span className="rail-mark data" aria-hidden="true">{activeMode}</span> : null}
+          </div>
+          <div id="rail-body" className="rail-body" hidden={panelCollapsed}>
           {Object.keys(exam.tracks).length > 1 ? (
             <section>
               <h2>{activeMode === 'IELTS' ? 'Module' : 'Version'}</h2>
@@ -275,6 +302,7 @@ export default function App() {
             </div>
             {timer.left === 0 && timer.base ? <p className="data" style={{ color: 'var(--bad)' }} role="status">Time is up</p> : null}
           </section>
+          </div>
         </aside>
 
         <main className={`main ${showSheet ? 'split' : ''}`}>

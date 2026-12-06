@@ -53,7 +53,7 @@ const Report = forwardRef(function Report({ report, onPdf, exporting, target }, 
   return (
     <article className="sheet" ref={ref} id="report-content">
       <header className="sheet-head">
-        <div className="data faint">{`${report.mode}${report.taskLabel ? ` · ${report.taskLabel}` : ''}${report.wordCount ? ` · ${report.wordCount} words` : ''}`}</div>
+        <div className="data faint sheet-meta"><span className="sheet-task">{`${report.mode}${report.taskLabel ? ` · ${report.taskLabel}` : ''}`}</span>{report.wordCount ? <span>{` · ${report.wordCount} words`}</span> : null}</div>
         <div className="score-row">
           <p className="score" id="score-label" aria-label={`Score ${scoreLabel(report)} out of ${scale.max}`}>{scoreLabel(report)}<small>/ {scale.max}</small></p>
           <div className="statusbar" style={{ padding: 0, marginLeft: 'auto' }}>
