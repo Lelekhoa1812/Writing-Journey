@@ -93,3 +93,8 @@ test('erasing a learner also erases their chat sessions', async () => {
   assert.equal(gone.status, 200);
   assert.equal((await store.loadSession(`${id}:session-gone01`)).turns.length, 0);
 });
+
+test('evaluate rejects an empty answer and an empty tile list', async () => {
+  assert.equal((await post('/evaluate', { mode: 'TOEFL', part: 'build-sentence', answers: [] })).status, 400);
+  assert.equal((await post('/evaluate', { mode: 'IELTS', part: '2', answer: '   ' })).status, 400);
+});

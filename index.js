@@ -127,8 +127,8 @@ app.get('/', (req, res) => res.status(503).type('text').send('The client is not 
 app.post('/evaluate', deadline(270000), identify, limited('evaluate'), async (req, res) => {
   try {
     const body = req.body || {};
-    const hasTiles = Array.isArray(body.answers);
-    if (!body.answer && !hasTiles) {
+    const hasTiles = Array.isArray(body.answers) && body.answers.length > 0;
+    if (!String(body.answer || '').trim() && !hasTiles) {
       return res.status(400).json({ error: 'Answer is required for evaluation.' });
     }
     if (tooLong(body, 'answer', LIMITS.answer) || tooLong(body, 'question', LIMITS.question) || tooLong(body, 'notes', LIMITS.notes) || tooLong(body, 'image', LIMITS.image)) {
