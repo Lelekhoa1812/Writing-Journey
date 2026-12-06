@@ -32,7 +32,7 @@ export const PDF_COPY = {
     now: 'Now',
     vocabulary: 'Vocabulary',
     grammar: 'Grammar patterns',
-    correction: 'Corrected draft',
+    correction: 'Corrected answer',
     model: 'Model answer',
     plan: 'Practice plan',
     doneWhen: 'Done when',
