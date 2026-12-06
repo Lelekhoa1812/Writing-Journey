@@ -70,3 +70,13 @@ test('the design keeps its tokens: square corners, hairlines, dot grid, reduced 
   assert.doesNotMatch(css, /border-radius:\s*[1-9]/);
   assert.match(css, /@fontsource-variable\/inter/);
 });
+
+test('the side panel collapses to a labelled toggle that keeps its state in a wj- key', () => {
+  assert.match(app, /safeGet\('wj-panel-collapsed', '0'\) === '1'/);
+  assert.match(app, /safeSet\('wj-panel-collapsed'/);
+  assert.match(app, /id="panel-toggle"[\s\S]*aria-controls="rail-body"/);
+  assert.match(app, /aria-expanded=\{!panelCollapsed\}/);
+  assert.match(app, /'Expand panel' : 'Collapse panel'/);
+  assert.match(app, /id="rail-body"[\s\S]*hidden=\{panelCollapsed\}/);
+  assert.match(css, /\.desk\.panel-collapsed/);
+});
