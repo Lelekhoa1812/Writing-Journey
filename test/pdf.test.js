@@ -92,7 +92,7 @@ test('buildPdfDocument uses the Writer name, the sections in order and the learn
   assert.equal(blocks[0].product, 'Writer');
   assert.ok(blocks[0].meta.some(([label, value]) => label === 'Time limit' && value === '40 minutes'));
   const titles = blocks.filter((b) => b.type === 'section').map((b) => b.text);
-  assert.deepEqual(titles, ['Examiner reasons', 'Overview', 'Corrected draft', 'Model answer', 'Practice plan', 'Your answer, as submitted']);
+  assert.deepEqual(titles, ['Examiner reasons', 'Overview', 'Corrected answer', 'Model answer', 'Practice plan', 'Your answer, as submitted']);
   const quote = blocks.find((b) => b.type === 'quote');
   assert.equal(quote.text, '“Tiếng Việt ắ”');
   const answer = blocks.find((b) => b.type === 'paragraph' && b.text.includes('Học sinh'));
