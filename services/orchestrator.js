@@ -501,6 +501,7 @@ async function generateQuestion(payload, options = {}) {
       transport: options.imageTransport,
       http: options.imageHttp,
       providers: options.imageProviders,
+      budgetMs: Number(process.env.WJ_IMAGE_BUDGET_MS || 30000),
       onEvent: options.onImageEvent,
     });
     if (found.image) {
