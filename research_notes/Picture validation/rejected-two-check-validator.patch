@@ -1,0 +1,329 @@
+diff --git a/services/images.js b/services/images.js
+index 98a2ba3..099e7c8 100644
+--- a/services/images.js
++++ b/services/images.js
+@@ -603,11 +603,27 @@ function sizeOk(width, height) {
+ 
+ const squash = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+ 
++// Two checks, and both must pass. The first scores the picture against the scene (0 to 10) and reports
++// whether it is a real photograph and whether a key word's object is visible. The second is a stricter
++// yes or no check, run only when the first accepts, with its own wording. A scene bar of 8 and a key word
++// seen only as a soft hint were chosen on a hand-labelled set (research_notes/Picture validation/labels.md).
++const SCENE_BAR = 8;
++const HARD_FLAGS = ['watermark', 'logo', 'readableText', 'collage', 'screenshot', 'illustration', 'distressing'];
++
+ function buildValidatorPrompt({ scene, keywords }) {
+   return {
+     name: 'Picture Validator Agent',
+-    system: `You check one photograph for a TOEIC Writing practice item: "Write ONE sentence that is based on the picture", using two given words. Look only at the image. Describe what is visible, not what the item text says. Blocking problems are: a watermark, a readable logo or brand, prominent text, a collage, a screenshot or diagram, a drawing or render, or distress. Extra people, objects or background details are NOT problems, and a scene detail that is not visible is not a reason to reject when the setting and main activity match. ${JSON_RULE}`,
+-    user: `The item's scene: ${scene}\nKey words: ${keywords[0]} / ${keywords[1]}\n\nReturn JSON: {"fits": true or false (clear, realistic, suitable for describing), "quality": 1 to 5, "issues": ["short problem", ...], "alt": "one sentence of alt text describing only what is visible", "description": "25 to 50 words describing the picture", "sceneMatch": true if the picture shows the scene's setting and main activity, "keywords": [{"word": "${keywords[0]}", "sensible": true if a learner can naturally use it in a sentence about this picture}, {"word": "${keywords[1]}", "sensible": ...}], "people": number of people visible, "watermark": true if a watermark is visible, "logo": true if a logo or brand is prominent, "readableText": true if readable text is prominent, "collage": true if several photos are combined, "screenshot": true if it is a screenshot or a diagram, "illustration": true if it is a drawing, cartoon or render, "distressing": true if it shows violence, injury or distress}`,
++    system: `You check one photograph for a TOEIC Writing practice item: "Write ONE sentence that is based on the picture", using two given words. Look only at the image. Describe what is visible, not what the item text says. A picture of the same kind of place but a different activity, or one that lacks the scene's main object, is a poor match. Be strict: when in doubt about the scene, score it low. Small incidental text (a shop sign, a label on a machine, a number on a bag) and small brand names are fine; they are problems only when they are large or are the main subject. ${JSON_RULE}`,
++    user: `The item's scene: ${scene}\nKey words: ${keywords[0]} / ${keywords[1]}\n\nReturn JSON: {"sceneScore": integer 0 to 10 (10 = the setting and the main activity both match and are clearly shown; 8 = setting and main activity match; 5 = same kind of place, but the activity or the main object is missing; 0 = a different place), "realPhoto": true only if it looks like a real camera photograph (false for paintings, drawings, cartoons, CGI renders, or AI-generated looking images), "quality": 1 to 5, "issues": ["short problem", ...], "alt": "one sentence of alt text describing only what is visible", "description": "25 to 50 words describing the picture", "keywordVisible": [{"word": "${keywords[0]}", "visible": true only if that object or action is clearly visible}, {"word": "${keywords[1]}", "visible": ...}], "people": number of people visible, "watermark": true if a watermark is visible, "logo": true if a logo or brand is the main subject or is large, "readableText": true if a sign, caption or text is large and is the main subject, "collage": true if several photos are combined, "screenshot": true if it is a screenshot or a diagram, "illustration": true if it is a drawing, painting, cartoon or render, "distressing": true if it shows violence, injury or distress}`,
++  };
++}
++
++// The second check uses other questions, so one framing's blind spot does not decide alone.
++function buildCheckerPrompt({ scene, keywords }) {
++  return {
++    name: 'Picture Checker Agent',
++    system: `You are a strict reviewer of photographs for a TOEIC Writing practice item. Look only at the image. Answer each question from what is actually visible. If you cannot see it clearly, answer no. ${JSON_RULE}`,
++    user: `Scene for the item: ${scene}\nKey words: ${keywords[0]} / ${keywords[1]}\n\nReturn JSON: {"placeIsScene": true if the place shown is the scene's place (not a similar but different place), "activityIsScene": true if the main activity or object of the scene is shown, "realPhoto": true if it is a real camera photograph, not a painting, drawing, render or AI-looking image, "sceneScore": integer 0 to 10 for overall fit, "keywordVisible": [{"word": "${keywords[0]}", "visible": true or false}, {"word": "${keywords[1]}", "visible": true or false}], "alt": "one sentence of alt text describing only what is visible", "watermark": true or false, "logo": true if a brand or logo is large or the main subject, "readableText": true if large text is the main subject, "collage": true or false, "screenshot": true or false, "illustration": true if a drawing, painting, cartoon or render, "distressing": true or false}`,
+   };
+ }
+ 
+@@ -615,43 +631,68 @@ function clampText(value, max) {
+   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+ }
+ 
+-// A candidate is accepted only when every check passes. Anything unparsable counts as a rejection.
++// Keywords are a soft hint: one key word whose object is clearly visible is enough, because the question
++// generator chose both words and a picture can legitimately show only one of them.
++function visibleKeywordCount(list, keywords) {
++  const items = Array.isArray(list) ? list : [];
++  return keywords.filter((word) => items.some((item) => squash(item?.word) === squash(word) && item?.visible === true)).length;
++}
++
++// The first check. A candidate passes only when every rule passes. Anything unparsable is a rejection.
+ function normaliseValidation(raw, keywords = []) {
+   const data = raw && typeof raw === 'object' ? raw : {};
++  const sceneScore = Math.max(0, Math.min(10, Math.round(Number(data.sceneScore)) || 0));
+   const quality = Math.max(0, Math.min(5, Math.round(Number(data.quality)) || 0));
+-  const list = Array.isArray(data.keywords) ? data.keywords : [];
+-  const keywordOk = keywords.length === 2 && keywords.every((word) => list.some((item) => squash(item?.word) === squash(word) && item?.sensible === true));
++  const keywordOk = keywords.length === 2 && visibleKeywordCount(data.keywordVisible, keywords) >= 1;
+   const alt = clampText(data.alt, 180);
+   // Hard rejections: content that makes the picture unusable or unsafe for a learner. Never softened.
+-  const blocked = ['watermark', 'logo', 'readableText', 'collage', 'screenshot', 'illustration', 'distressing'].filter((flag) => data[flag] === true);
++  const blocked = HARD_FLAGS.filter((flag) => data[flag] === true);
+   const issues = [...(Array.isArray(data.issues) ? data.issues : []).map((item) => clampText(item, 120)).filter(Boolean), ...blocked.map((flag) => `${flag} visible`)].slice(0, 6);
+-  // Soft preferences: a clear, on-scene photo may pass with a weaker keyword match or a quality of 3.
+-  const sceneOk = data.sceneMatch === true;
+-  const qualityOk = quality >= 3 && (data.fits === true || quality >= 4);
+-  const keywordsOk = keywordOk || quality >= 4;
+-  const accept = blocked.length === 0 && sceneOk && qualityOk && keywordsOk && alt.length >= 10;
++  const sceneOk = sceneScore >= SCENE_BAR;
++  const qualityOk = quality >= 3;
++  const photoOk = data.realPhoto === true;
++  const accept = blocked.length === 0 && sceneOk && qualityOk && keywordOk && photoOk && alt.length >= 10;
+   // Failed checks, one code each, so the trial can count rejections by reason.
+   const failed = [
+     ...blocked.map((flag) => `hard:${flag}`),
++    ...(photoOk ? [] : ['hard:not_photo']),
+     ...(sceneOk ? [] : ['scene:mismatch']),
+     ...(qualityOk ? [] : ['quality:low']),
+-    ...(keywordsOk ? [] : ['keyword:not_sensible']),
++    ...(keywordOk ? [] : ['keyword:not_sensible']),
+     ...(alt.length >= 10 ? [] : ['alt:short']),
+   ];
+   return {
+     accept,
+     failed: accept ? [] : failed,
+-    fits: data.fits === true,
++    realPhoto: photoOk,
++    sceneScore,
+     quality,
+     issues,
+     alt,
+     description: clampText(data.description, 400),
+-    sceneMatch: data.sceneMatch === true,
++    sceneMatch: sceneOk,
+     keywordOk,
+     people: Math.max(0, Math.min(50, Math.round(Number(data.people)) || 0)),
+   };
+ }
+ 
++// The second check. It passes only when the place and the activity both match, the picture is a real photo,
++// no hard flag is set, a key word is visible and the scene score reaches the bar.
++function normaliseChecker(raw, keywords = []) {
++  const data = raw && typeof raw === 'object' ? raw : {};
++  const sceneScore = Math.max(0, Math.min(10, Math.round(Number(data.sceneScore)) || 0));
++  const blocked = HARD_FLAGS.filter((flag) => data[flag] === true);
++  const accept = blocked.length === 0
++    && data.placeIsScene === true
++    && data.activityIsScene === true
++    && data.realPhoto === true
++    && sceneScore >= SCENE_BAR
++    && keywords.length === 2
++    && visibleKeywordCount(data.keywordVisible, keywords) >= 1
++    && clampText(data.alt, 180).length >= 10;
++  return { accept };
++}
++
+ // ── Candidate checks and the pipeline ───────────────────────────────────────
+ 
+ function licenceAllowed(candidate) {
+@@ -745,6 +786,27 @@ async function checkCandidate(candidate, ctx) {
+     event('validate', false, verdict.data.issues.join('; ') || 'not suitable', codes.join(','));
+     return { reason: `${candidate.provider}: ${verdict.data.issues.join('; ') || 'not suitable'}`, code: codes[0] };
+   }
++  // The second, stricter check runs only after the first passes, so a rejection costs one vision call.
++  const checker = buildCheckerPrompt({ scene: ctx.scene, keywords: ctx.keywords });
++  const checked = await runJsonAgent({
++    client: ctx.client,
++    model: ctx.model,
++    name: checker.name,
++    system: checker.system,
++    user: checker.user,
++    images: [dataUri],
++    validate: (raw) => normaliseChecker(raw, ctx.keywords),
++    fallback: null,
++    timeoutMs: VALIDATE_TIMEOUT_MS,
++    maxTokens: 600,
++    temperature: 0,
++    maxRetries: 2,
++    callModel: ctx.callModel,
++  });
++  if (!checked.data || !checked.data.accept) {
++    event('validate', false, 'second check disagreed', 'checker:disagree');
++    return { reason: `${candidate.provider}: second check disagreed`, code: 'checker:disagree' };
++  }
+   event('validate', true, '');
+   // The record points at the full file, never the preview, so /image/:id serves what was checked.
+   let full = fetched;
+@@ -932,6 +994,7 @@ async function findPictureImage(options = {}) {
+ 
+ module.exports = {
+   CC0_URL,
++  buildCheckerPrompt,
+   buildValidatorPrompt,
+   DDG_FILTER,
+   expandQueries,
+@@ -953,6 +1016,7 @@ module.exports = {
+   isDeniedHost,
+   isPublicAddress,
+   needsImage,
++  normaliseChecker,
+   normaliseValidation,
+   openverseLicence,
+   parseCommons,
+diff --git a/test/images.test.js b/test/images.test.js
+index b9afae1..b2ffc02 100644
+--- a/test/images.test.js
++++ b/test/images.test.js
+@@ -84,14 +84,18 @@ const cand = (over = {}) => ({
+ 
+ const serve = (type, body, status = 200, headers = {}) => async () => ({ status, headers: { 'content-type': type, ...headers }, body });
+ 
++// One fixture answers both checks: the first reads sceneScore, realPhoto and keywordVisible, the second
++// reads placeIsScene, activityIsScene and the same fields.
+ const acceptJson = (over = {}) => JSON.stringify({
+-  fits: true,
++  sceneScore: 9,
++  realPhoto: true,
++  placeIsScene: true,
++  activityIsScene: true,
+   quality: 5,
+   issues: [],
+   alt: 'A passenger hands a passport to a check-in agent at a busy counter',
+   description: 'Two people stand at an airport counter while one hands over a passport.',
+-  sceneMatch: true,
+-  keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: true }],
++  keywordVisible: [{ word: 'passport', visible: true }, { word: 'while', visible: false }],
+   people: 2,
+   watermark: false,
+   logo: false,
+@@ -245,16 +249,22 @@ test('the aspect and size rule: long side 800 px or more, between 1:1.2 portrait
+ test('validation accepts only a fully passing verdict and reports blocked content', () => {
+   const kw = ['passport', 'while'];
+   assert.equal(images.normaliseValidation(JSON.parse(acceptJson()), kw).accept, true);
+-  // Soft checks: quality 3 passes when the photo fits, and a weak keyword match passes at quality 4 or more.
+-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3 })), kw).accept, true);
++  // The scene bar is 8: a picture of the same kind of place with the main object missing is a rejection.
++  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ sceneScore: 8 })), kw).accept, true);
++  const offScene = images.normaliseValidation(JSON.parse(acceptJson({ sceneScore: 7 })), kw);
++  assert.equal(offScene.accept, false);
++  assert.deepEqual(offScene.failed, ['scene:mismatch']);
+   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 2 })), kw).accept, false);
+-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3, fits: false })), kw).accept, false);
+-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ fits: false })), kw).accept, true);
+-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ sceneMatch: false })), kw).accept, false);
+-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 3, keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw).accept, false);
+-  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ quality: 4, keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw).accept, true);
+-  const weak = images.normaliseValidation(JSON.parse(acceptJson({ quality: 3, keywords: [{ word: 'passport', sensible: true }, { word: 'while', sensible: false }] })), kw);
+-  assert.deepEqual(weak.failed, ['keyword:not_sensible']);
++  // A render or painting is not a real photo, even when it looks like the scene.
++  const render = images.normaliseValidation(JSON.parse(acceptJson({ realPhoto: false })), kw);
++  assert.equal(render.accept, false);
++  assert.ok(render.failed.includes('hard:not_photo'));
++  // Keywords are a soft hint: one visible key word is enough, none is not.
++  assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ keywordVisible: [{ word: 'while', visible: true }] })), kw).accept, true);
++  const noWord = images.normaliseValidation(JSON.parse(acceptJson({ keywordVisible: [{ word: 'passport', visible: false }, { word: 'while', visible: false }] })), kw);
++  assert.equal(noWord.accept, false);
++  assert.deepEqual(noWord.failed, ['keyword:not_sensible']);
++  // A readable sign or a logo as the main subject is still a hard rejection, and a small mark is not flagged by the prompt.
+   assert.equal(images.normaliseValidation(JSON.parse(acceptJson({ readableText: true })), kw).accept, false);
+   assert.ok(images.normaliseValidation(JSON.parse(acceptJson({ readableText: true })), kw).failed.includes('hard:readableText'));
+   const watermarked = images.normaliseValidation(JSON.parse(acceptJson({ watermark: true })), kw);
+@@ -266,6 +276,38 @@ test('validation accepts only a fully passing verdict and reports blocked conten
+   assert.equal(images.normaliseValidation(null, kw).accept, false, 'unparsable verdict is a rejection');
+ });
+ 
++test('the second check needs the place and the activity to match, a real photo and a key word', () => {
++  const kw = ['passport', 'while'];
++  assert.equal(images.normaliseChecker(JSON.parse(acceptJson()), kw).accept, true);
++  assert.equal(images.normaliseChecker(JSON.parse(acceptJson({ placeIsScene: false })), kw).accept, false);
++  assert.equal(images.normaliseChecker(JSON.parse(acceptJson({ activityIsScene: false })), kw).accept, false);
++  assert.equal(images.normaliseChecker(JSON.parse(acceptJson({ realPhoto: false })), kw).accept, false);
++  assert.equal(images.normaliseChecker(JSON.parse(acceptJson({ sceneScore: 7 })), kw).accept, false);
++  assert.equal(images.normaliseChecker(JSON.parse(acceptJson({ logo: true })), kw).accept, false);
++  assert.equal(images.normaliseChecker(null, kw).accept, false);
++});
++
++test('a candidate that passes the first check but fails the second is rejected as checker:disagree', async () => {
++  let calls = 0;
++  const result = await images.findPictureImage({
++    queries: ['passport desk'],
++    scene: 'a passport desk',
++    keywords: ['passport', 'while'],
++    client: {},
++    model: 'llm',
++    providers: [{ name: 'Fake', search: async () => [cand({ url: 'https://upload.example.org/one.png' })] }],
++    transport: serve('image/png', pngFixture(1200, 800)),
++    callModel: async () => {
++      calls += 1;
++      // The first call (the scene check) passes; every later call (the second check) fails.
++      return calls === 1 ? acceptJson() : acceptJson({ placeIsScene: false });
++    },
++    maxValidate: 1,
++  });
++  assert.equal(result.image, null);
++  assert.match(result.reason, /second check disagreed/);
++});
++
+ // ── Fetch safety ────────────────────────────────────────────────────────────
+ 
+ test('SSRF: non-https, credentials, localhost, loopback, private, link-local and IPv6 loopback are refused', () => {
+@@ -356,7 +398,7 @@ test('when no candidate passes, the result says why and makes no image', async (
+   const result = await images.findPictureImage({
+     queries: ['harbour boats'],
+     scene: 'Boats in a harbour.',
+-    keywords: ['harbour', 'while'],
++    keywords: ['passport', 'while'],
+     providers: [{ name: 'Fake', search: async () => [cand({ url: 'https://u.example.org/1.png', title: 'Harbour one' }), cand({ url: 'https://u.example.org/2.png', title: 'Harbour two' })] }],
+     transport: serve('image/png', pngFixture(1200, 800)),
+     callModel: async () => { calls += 1; return acceptJson({ quality: 2 }); },
+@@ -373,7 +415,7 @@ test('at most six candidates are validated, and the rest are never downloaded',
+   const result = await images.findPictureImage({
+     queries: ['harbour boats'],
+     scene: 'Boats.',
+-    keywords: ['harbour', 'while'],
++    keywords: ['passport', 'while'],
+     providers: [{ name: 'Fake', search: async () => pool }],
+     transport: async (...args) => { downloads += 1; return serve('image/png', pngFixture(1200, 800))(...args); },
+     callModel: async () => { validations += 1; return acceptJson({ quality: 2, fits: false }); },
+@@ -526,7 +568,8 @@ test('a candidate with a thumbnail is judged on the preview, and the record keep
+     callModel: async ({ images: sent }) => { seen.push(...sent); return acceptJson(); },
+   });
+   assert.ok(result.image, result.reason);
+-  assert.equal(seen.length, 1);
++  // Both checks (the scene check and the second check) see the preview, never the full file.
++  assert.equal(seen.length, 2);
+   assert.ok(fetchedUrls.includes('https://thumbs.example.org/t.png'));
+   assert.ok(fetchedUrls.includes('https://upload.example.org/a.png'));
+   const record = await store.loadImage(result.image.id);
+@@ -556,7 +599,7 @@ test('a failed preview download rejects the candidate with a preview code and no
+   const result = await images.findPictureImage({
+     queries: ['harbour boats'],
+     scene: 'Boats.',
+-    keywords: ['harbour', 'while'],
++    keywords: ['passport', 'while'],
+     providers: [{ name: 'Fake', search: async () => [cand({ thumbUrl: 'https://thumbs.example.org/t.png', width: 1200, height: 800 })] }],
+     transport: async (url) => (url.includes('thumbs') ? serve('image/png', pngFixture(640, 427), 429)() : serve('image/png', pngFixture(1200, 800))()),
+     callModel: async () => { validations += 1; return acceptJson(); },
+@@ -569,7 +612,7 @@ test('a full file that fails after a good preview verdict is not returned', asyn
+   const result = await images.findPictureImage({
+     queries: ['harbour boats'],
+     scene: 'Boats.',
+-    keywords: ['harbour', 'while'],
++    keywords: ['passport', 'while'],
+     providers: [{ name: 'Fake', search: async () => [cand({ thumbUrl: 'https://thumbs.example.org/t.png', width: 1200, height: 800 })] }],
+     transport: async (url) => (url.includes('thumbs') ? serve('image/png', pngFixture(640, 427))() : serve('image/png', pngFixture(1200, 800), 500)()),
+     callModel: async () => acceptJson(),
+@@ -598,7 +641,7 @@ test('a provider that answers 429 is asked once more after Retry-After, and a se
+   const result = await images.findPictureImage({
+     queries: ['harbour boats'],
+     scene: 'Boats.',
+-    keywords: ['harbour', 'while'],
++    keywords: ['passport', 'while'],
+     providers: [{ name: 'Fake', search: async () => { calls += 1; if (calls === 1) throw http429; return [cand({ url: 'https://u.example.org/ok.png' })]; } }],
+     transport: serve('image/png', pngFixture(1200, 800)),
+     callModel: async () => acceptJson(),
+@@ -617,7 +660,7 @@ test('after a 429 from one image host, further candidates from that host are not
+   const result = await images.findPictureImage({
+     queries: ['harbour boats'],
+     scene: 'Boats.',
+-    keywords: ['harbour', 'while'],
++    keywords: ['passport', 'while'],
+     parallel: 1,
+     providers: [{ name: 'Fake', search: async () => pool }],
+     transport: async (url) => {
+@@ -782,7 +825,7 @@ test('Pixabay keys are never in pipeline events, and a pool with every key cooli
+   const result = await images.findPictureImage({
+     queries: ['harbour boats'],
+     scene: 'Boats.',
+-    keywords: ['harbour', 'while'],
++    keywords: ['passport', 'while'],
+     providers: [{ name: 'Pixabay', search: (query, options) => images.searchPixabay(query, { ...options, pool }) }],
+     transport: serve('image/png', pngFixture(1200, 800)),
+     callModel: async () => acceptJson(),
