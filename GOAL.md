@@ -25,6 +25,7 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [x] Show the full IELTS band ladder. Rejected with v2 above.
 - [x] Multi-sample median (3 samples, temp 0.5) tried on ELLIPSE: Spearman 0.77 to 0.795, within run-to-run noise at 3x the calls. Not adopted (`WJ_SAMPLES` stays opt-in).
 - [x] Absolute calibration against ELLIPSE (CC BY 4.0, `node eval/ellipse.js`). Baseline: Spearman 0.74 to 0.77, QWK 0.33 to 0.40, grader about 1.1 lower than humans, top end compressed (human 4 and 5 both score about 2 to 2.6). Rubric differs from ELLIPSE's, so ranking is the transferable signal.
+- [x] ELLIPSE by exam (`node eval/ellipse.js --exam TOEFL|TOEIC|IELTS`, 54 essays each, stratified). TOEFL baseline Spearman 0.74 to 0.77. TOEIC Spearman 0.77, QWK 0.29, grader 1.31 low, top separation 1.15. IELTS Spearman 0.84, QWK 0.54, but its band scale is 0 to 9, not 1 to 5, so its offset, fit and per-level numbers are not comparable and are not claimed.
 - [ ] Calibration anchors per band (few-shot) if the ladder shows compression.
 - [x] Evidence fidelity: raw verbatim rate 0.37, now 0.99 after one prompt line. The validator also snaps near misses to the real sentence and drops invented quotes.
 - [ ] Reduce evaluation latency (about 90 s). Run examiner first, stream the score, then fill coaching sections.
@@ -60,6 +61,7 @@ Notes live in `research_notes/LLM grading and tutoring quality/`. Items marked [
 - ELLIPSE downloaded (train split, 9.9 MB, CC BY 4.0 per the repository README) into `eval/data/` (git-ignored). Two identical baseline runs differed by 0.03 Spearman, so differences under about 0.05 are noise at n=58.
 
 - Questions: TOEIC Q8 always fell back because the validator demanded a trailing question mark; real prompts end in a directive. Fixed. TOEFL Build rejected the whole set for one bad tile; now keeps valid items and fills gaps from stock. TOEFL discussion cuts a professor post at its question. TOEIC email gets the standard ETS directions when the model omits them. At moderate load fallback is 0 of 30.
+- ELLIPSE by exam: the same 54 stratified essays scored under TOEFL, TOEIC and IELTS prompts. Only TOEFL and TOEIC are on a 0 to 5 scale, so only those offsets are read as calibration. IELTS returns bands (0 to 9); its ranking is informative (Spearman 0.84) but its absolute numbers are not. Next step is an anchored scale mapping per exam, decided before any further tuning.
 - Burst load: six parallel generations exhausted the key pool and the last tasks fell back to stock items. Graceful, but a queue or a retry after cooldown would serve better.
 
 - Benchmark harness built (`eval/`), `scoreEssay` exported for score-only runs.

@@ -101,9 +101,15 @@ async function main() {
     sample.push(...copy.slice(0, per));
   });
   console.error(`Scoring ${sample.length} essays (${[...buckets.keys()].sort().map((key) => `${key}:${Math.min(per, buckets.get(key).length)}`).join(' ')})…`);
+  const EXAMS = {
+    TOEFL: { mode: 'TOEFL', track: 'ibt', part: '3', targetScore: '5', lead: 'Write a post responding to the discussion prompt.' },
+    TOEIC: { mode: 'TOEIC', track: 'writing', part: '3', targetScore: '5', lead: 'Do you agree or disagree with the following statement? Support your opinion with reasons and examples.' },
+    IELTS: { mode: 'IELTS', track: 'academic', part: '2', targetScore: '7.0', lead: 'Write an essay responding to the prompt.' },
+  };
+  const exam = EXAMS[String(arg('exam', 'TOEFL')).toUpperCase()] || EXAMS.TOEFL;
   const raw = await pool(sample.map((row) => () => scoreEssay({
-    mode: 'TOEFL', track: 'ibt', part: '3', targetScore: '5',
-    question: `Write a post responding to the discussion prompt. Prompt given to the writer: ${String(row.prompt || '').slice(0, 600)}`,
+    mode: exam.mode, track: exam.track, part: exam.part, targetScore: exam.targetScore,
+    question: `${exam.lead} Prompt given to the writer: ${String(row.prompt || '').slice(0, 600)}`,
     answer: row.full_text,
   })), Number(arg('concurrency', 5)));
 
