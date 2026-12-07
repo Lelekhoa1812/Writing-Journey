@@ -62,7 +62,7 @@ ul, ol { list-style: none; }
 button, input, textarea, select { font: inherit; color: inherit; border-radius: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.data { font: 400 0.6875rem/1.5 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.data { font: 400 0.75rem/1.5 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
 .num { font-variant-numeric: tabular-nums; }
 .soft { color: var(--soft); }
 .faint { color: var(--faint); }
@@ -74,7 +74,7 @@ button, input, textarea, select { font: inherit; color: inherit; border-radius: 
   display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
   min-height: 2.5rem; padding: 0 1rem; cursor: pointer;
   background: transparent; border: 1px solid var(--line-strong); color: var(--ink);
-  font: 400 0.6875rem/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase;
+  font: 400 0.75rem/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase;
   transition: background 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease);
 }
 .btn:hover:not(:disabled) { background: var(--ink); color: var(--void); border-color: var(--ink); }
@@ -97,7 +97,7 @@ button, input, textarea, select { font: inherit; color: inherit; border-radius: 
 .textarea { resize: vertical; min-height: 6rem; line-height: 1.65; }
 
 .tabs { display: flex; flex-wrap: wrap; border: 1px solid var(--line-strong); }
-.tabs > button { flex: 1 1 auto; min-height: 2.5rem; padding: 0 0.875rem; background: transparent; border: 0; border-right: 1px solid var(--line); cursor: pointer; font: 400 0.6875rem/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--soft); transition: background 0.2s var(--ease), color 0.2s var(--ease); }
+.tabs > button { flex: 1 1 auto; min-height: 2.5rem; padding: 0 0.875rem; background: transparent; border: 0; border-right: 1px solid var(--line); cursor: pointer; font: 400 0.75rem/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--soft); transition: background 0.2s var(--ease), color 0.2s var(--ease); }
 .tabs > button:last-child { border-right: 0; }
 .tabs > button:hover { color: var(--ink); background: var(--muted); }
 .tabs > button[aria-selected='true'], .tabs > button[aria-pressed='true'] { background: var(--ink); color: var(--void); }
@@ -229,7 +229,7 @@ button, input, textarea, select { font: inherit; color: inherit; border-radius: 
 .draft .ins { color: var(--good); font-weight: 500; }
 .priority { display: grid; gap: 0.5rem; counter-reset: p; }
 .priority li { display: grid; grid-template-columns: 2rem 1fr; counter-increment: p; }
-.priority li::before { content: counter(p, decimal-leading-zero); font: 400 0.6875rem/1.9 var(--font-mono); color: var(--faint); }
+.priority li::before { content: counter(p, decimal-leading-zero); font: 400 0.75rem/1.9 var(--font-mono); color: var(--faint); }
 .diff { display: grid; gap: 0.25rem; }
 .diff .was { color: var(--bad); text-decoration: line-through; text-decoration-thickness: 1px; }
 .diff .now { color: var(--good); }

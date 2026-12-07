@@ -37,7 +37,8 @@ export default function App() {
   const [parts, setParts] = useState({});
   const [targets, setTargets] = useState({});
   const [theme, setTheme] = useState(readTheme);
-  const [panelCollapsed, setPanelCollapsed] = useState(() => safeGet('wj-panel-collapsed', '0') === '1');
+  // A phone starts with the setup panel folded, so the question generator is on the first screen. A saved choice wins.
+  const [panelCollapsed, setPanelCollapsed] = useState(() => safeGet('wj-panel-collapsed', window.matchMedia?.('(max-width: 767px)').matches ? '1' : '0') === '1');
   const [drafts, setDrafts] = useState({});
   // Busy and error state belong to the task they started on, so switching tasks never shows another task's progress.
   const [busy, setBusy] = useState({});
@@ -85,7 +86,6 @@ export default function App() {
   }, [key, task]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (task) safeSet(`wj-draft:${key}`, draft.answer || ''); }, [draft.answer, key, task]);
 
-  useEffect(() => { safeSet('wj-panel-collapsed', panelCollapsed ? '1' : '0'); }, [panelCollapsed]);
   useEffect(() => {
     // Ctrl or Cmd with backslash. Not a character anyone types into the draft.
     const onKey = (event) => {
@@ -100,7 +100,9 @@ export default function App() {
   // Hiding the panel removes the focused control inside it, so move focus to the toggle.
   function togglePanel() {
     const focusInside = Boolean(document.getElementById('rail-body')?.contains(document.activeElement));
-    setPanelCollapsed((value) => !value);
+    const next = !panelCollapsed;
+    safeSet('wj-panel-collapsed', next ? '1' : '0');
+    setPanelCollapsed(next);
     if (focusInside) window.requestAnimationFrame(() => document.getElementById('panel-toggle')?.focus());
   }
 

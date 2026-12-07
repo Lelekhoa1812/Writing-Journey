@@ -72,8 +72,9 @@ test('the design keeps its tokens: square corners, hairlines, dot grid, reduced 
 });
 
 test('the side panel collapses to a labelled toggle that keeps its state in a wj- key', () => {
-  assert.match(app, /safeGet\('wj-panel-collapsed', '0'\) === '1'/);
-  assert.match(app, /safeSet\('wj-panel-collapsed'/);
+  assert.match(app, /safeGet\('wj-panel-collapsed', window\.matchMedia\?\.\('\(max-width: 767px\)'\)\.matches \? '1' : '0'\) === '1'/);
+  assert.match(app, /safeSet\('wj-panel-collapsed', next \? '1' : '0'\)/);
+  assert.doesNotMatch(app, /useEffect\(\(\) => \{ safeSet\('wj-panel-collapsed'/);
   assert.match(app, /id="panel-toggle"[\s\S]*aria-controls="rail-body"/);
   assert.match(app, /aria-expanded=\{!panelCollapsed\}/);
   assert.match(app, /'Expand panel' : 'Collapse panel'/);
