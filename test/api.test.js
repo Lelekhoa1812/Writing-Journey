@@ -57,6 +57,16 @@ test('streamed evaluation still returns a plain JSON 400 when the answer is miss
   assert.match((await response.json()).error, /Answer is required/);
 });
 
+test('a streamed marking that fails sends an error event with the status, not a half-written report', async () => {
+  const response = await post('/evaluate?stream=1', { mode: 'TOEFL', track: 'ibt', part: '1', questionId: 'gone-question', answer: 'A short answer about a campus library.' });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /application\/x-ndjson/);
+  const events = (await response.text()).trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(events.at(-1).type, 'error');
+  assert.equal(events.at(-1).data.status, 410);
+  assert.ok(!events.some((event) => event.type === 'report'));
+});
+
 test('missing fields return 400 and oversize fields return 413', async () => {
   assert.equal((await post('/evaluate', {})).status, 400);
   assert.equal((await post('/generate-question', {})).status, 400);
