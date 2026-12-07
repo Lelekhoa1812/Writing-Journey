@@ -188,3 +188,14 @@ test('the TOEIC opinion essay accepts an opinion directive that is not a questio
   const out = questions.normalizeQuestion({ question: 'Some people think that working from home makes employees more productive than working in an office. Express your opinion about this idea and explain why.' }, input);
   assert.match(out.question, /Express your opinion/);
 });
+
+test('essay openings: the same topic opening overlaps, a different topic does not, and generic wording is ignored', () => {
+  const { openingOf, overlapsRecent } = require('../services/questions');
+  const pension = openingOf('Governments around the world are facing a significant challenge as their populations age and pension systems come under strain. Discuss.');
+  const samePension = openingOf('Governments around the world are facing a significant challenge as populations age and pension systems strain. Discuss.');
+  const ev = openingOf('Governments around the world are investing heavily in electric vehicles and building charging networks. Discuss.');
+  assert.equal(overlapsRecent(samePension, [pension]), true);
+  assert.equal(overlapsRecent(ev, [pension]), false);
+  assert.equal(overlapsRecent(openingOf('Short prompt.'), [pension]), false, 'too few words to compare');
+  assert.equal(overlapsRecent(pension, []), false);
+});

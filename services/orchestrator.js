@@ -463,6 +463,11 @@ async function generateQuestion(payload, options = {}) {
   const typed = String(payload.topic || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   const chosen = typed ? null : topics.chooseTheme(input.mode, task, await store.recentThemes(topics.listFor(input.mode, task)));
   const topicHint = typed || topics.themeHint(chosen);
+  // Reserve the theme before the model call, so a parallel request reads it as used. The stem check covers essay prompts only.
+  if (chosen) await store.pushThemes(chosen.listKey, [chosen.theme, chosen.chartType]);
+  const stemKey = `stems:${input.mode}:${input.track}:${input.part}`;
+  const stemCheck = task.kind === 'essay';
+  const recentOpenings = stemCheck ? await store.recentThemes(stemKey) : [];
 
   // Two attempts. Each attempt may retry on invalid content. The verifier can ask for one more.
   for (let attempt = 0; attempt < 2 && !composed; attempt += 1) {
@@ -484,6 +489,10 @@ async function generateQuestion(payload, options = {}) {
     traces.push(result.trace);
     if (!result.data) continue;
     const candidate = result.data;
+    if (stemCheck && questions.overlapsRecent(questions.openingOf(candidate.question), recentOpenings)) {
+      verdict = { ok: false, issues: ['it opens with the same topic wording as a recent item; choose a different topic and start differently'] };
+      continue;
+    }
     if (options.skipVerify) {
       composed = candidate;
       break;
@@ -515,6 +524,7 @@ async function generateQuestion(payload, options = {}) {
     composed = questions.normalizeQuestion(questions.fallbackRaw(input), input);
     usedFallback = true;
   }
+  if (stemCheck && !usedFallback) await store.pushThemes(stemKey, [questions.openingOf(composed.question)]);
 
   // A picture item gets a real photo. When none passes, the text description stays and verified says why.
   let imageStatus;
@@ -554,7 +564,6 @@ async function generateQuestion(payload, options = {}) {
     }
   }
 
-  if (chosen && !usedFallback) await store.pushThemes(chosen.listKey, [chosen.theme, chosen.chartType]);
   const verifiedState = { ok: !usedFallback && !verdict.unchecked, fallback: usedFallback, unchecked: Boolean(verdict.unchecked), issues: verdict.issues };
   const full = questions.buildPayload(input, composed, { verified: imageStatus ? { ...verifiedState, image: imageStatus } : verifiedState });
   await store.saveQuestion(full.id, input.mode, `${input.track}:${input.part}`, full);

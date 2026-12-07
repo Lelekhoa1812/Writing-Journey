@@ -380,7 +380,32 @@ function buildPayload(input, composed, extra = {}) {
   };
 }
 
+// Anti-repeat for essay prompts. The topic sentence opens the prompt, so its first content words identify the item.
+// Generic words are dropped so two items on different topics do not match on wording like "the" or "should".
+const OPENING_STOP = new Set('the a an of to and or in on for with by is are be that this which who their they it as at from do does some people many more most should why how what about around its into than then also'.split(' '));
+const OPENING_WORDS = 12;
+
+function openingOf(question) {
+  const words = String(question || '').toLowerCase().match(/[a-z]+/g) || [];
+  return words.filter((word) => word.length > 2 && !OPENING_STOP.has(word)).slice(0, OPENING_WORDS).join(' ');
+}
+
+// True when the opening shares at least half of its distinct words with a recent opening (Jaccard).
+function overlapsRecent(opening, recent = [], threshold = 0.5) {
+  const mine = new Set(String(opening || '').split(' ').filter(Boolean));
+  if (mine.size < 4) return false;
+  return recent.some((item) => {
+    const theirs = new Set(String(item || '').split(' ').filter(Boolean));
+    if (!theirs.size) return false;
+    let shared = 0;
+    for (const word of mine) if (theirs.has(word)) shared += 1;
+    return shared / (mine.size + theirs.size - shared) >= threshold;
+  });
+}
+
 module.exports = {
+  openingOf,
+  overlapsRecent,
   pictureQuestionText,
   QuestionError,
   buildPayload,
