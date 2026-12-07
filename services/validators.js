@@ -79,8 +79,10 @@ function normalizeExaminer(value, mode = 'IELTS', facts = {}) {
     const item = data.criteria?.[trait.key] || data[trait.key] || {};
     const raw = item.score ?? data[trait.key] ?? (traits.length === 1 ? data.score : undefined);
     // IELTS criteria are judged against whole-band descriptors. Every other scale is an integer.
+    // An IELTS answer that reached the marker is an attempt, so an explicit 0 is floored at Band 1. Band 0 means no attempt.
+    const floored = mode === 'IELTS' && Number(raw) === 0 ? 1 : clampTrait(raw, trait.max);
     criteria[trait.key] = {
-      score: clampTrait(raw, trait.max),
+      score: floored,
       max: trait.max,
       label: trait.label,
       reason: coerceString(item.reason ?? data[`${trait.key}_reason`], 'No reason supplied.'),

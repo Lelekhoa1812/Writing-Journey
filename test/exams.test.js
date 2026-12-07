@@ -100,6 +100,13 @@ test('normalizeExaminer clamps every trait to its published maximum', () => {
   assert.equal(ielts.criteria.CC.score, 0);
 });
 
+test('an IELTS criterion scored 0 is floored at Band 1 because the answer was an attempt, but other scales keep 0', () => {
+  const ielts = normalizeExaminer({ criteria: { TR: { score: 0 }, CC: { score: 0 }, LR: { score: 0 }, GR: { score: 0 } } }, 'IELTS', { part: '1', track: 'academic', wordCount: 184 });
+  for (const key of ['TR', 'CC', 'LR', 'GR']) assert.equal(ielts.criteria[key].score, 1, key);
+  const toefl = normalizeExaminer({ criteria: { Score: { score: 0 } } }, 'TOEFL', { part: '3', track: 'ibt' });
+  assert.equal(toefl.criteria.Score.score, 0);
+});
+
 test('rubric cards exist for every task of every exam and name the scale', () => {
   for (const mode of MODES) {
     const catalog = publicCatalog()[mode];

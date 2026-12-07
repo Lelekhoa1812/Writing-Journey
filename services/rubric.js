@@ -91,6 +91,7 @@ function ieltsCard(input, task, track) {
     'Judge each criterion as a WHOLE band from 0 to 9 against the descriptor that the script fully fits. A script must fully fit the positive features of a band. Negative features limit the band.',
     'The four criteria carry equal weight. Do not average them yourself. The code does that.',
     `Limiters: a response of 20 words or fewer is Band 1 on every criterion. Off-topic, memorised or copied material limits Task ${task.id === '1' ? 'achievement' : 'response'} and the language criteria. Notes or bullet points in place of sentences are penalised.`,
+    'Band 0 means no attempt. Any answer that attempts the task scores at least Band 1 on each criterion, even when it is off-topic, memorised or almost unintelligible.',
   ];
   if (isReport) {
     lines.push('Academic Task 1 asks for an overview, selected key features and comparisons. No overview limits Task achievement. Do not expect an opinion. Check every figure the candidate quotes against the chart facts. A wrong figure is an accuracy fault.');
