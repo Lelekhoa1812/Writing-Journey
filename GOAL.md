@@ -35,7 +35,7 @@ Truth in the grader benchmark is ordinal. No official score is claimed.
 - [ ] Reduce evaluation latency. Measured live on three runs (IELTS Task 2, TOEFL, TOEIC): 16 to 39 s wall time. The 90 s figure is out of date. Critical path: input analysis, then the Correction Coach (10 to 32 s), then Diagnosis (9 to 27 s). Score streaming is built (`/evaluate?stream=1`, shipped in ba35b5f). One production run (IELTS Task 2, 48 s total): the score arrived at 42 s and the full report at 48 s. The earlier estimate of a 5 to 9 s first result was wrong: the score waits for input analysis and the examiner, so streaming saves only the wait for the slowest sibling step. Cutting time-to-score needs the examiner to start sooner, which is not done.
 
 ### Questions
-- [x] Anti-repeat: code-picked theme from a taxonomy (`services/topics.js`) skipping a 14-theme recent ring. Mean similarity 0.33 to 0.15, identical IELTS charts 4 of 4 to none. Embedding dedupe not built: the topic ring measures at 0.15 mean similarity and no repeats were seen in production. Revisit if repeats appear.
+- [x] Anti-repeat: code-picked theme from a taxonomy (`services/topics.js`) skipping a 14-theme recent ring. Mean similarity 0.33 to 0.15, identical IELTS charts 4 of 4 to none. Live check of 8 parallel IELTS Task 2 items found 2 with the same opening (Jaccard 0.73), because the ring was read before any request wrote to it. Fixed: the theme is reserved before the model call, and essay openings are rejected when they overlap a recent one (lexical, no embeddings). Sequential requests: 4 of 4 distinct, no fallback. Residual: a burst of simultaneous requests from one learner can still collide. An atomic claim (Redis SET NX per theme) would close it; not built.
 - [ ] Deterministic checks: readability and CEFR word-list band per task, chart plausibility, overview exists.
 - [ ] Vision or PNG fit check for rendered charts.
 - [ ] TOEIC Q1-5 picture: render a scene rather than describe one.
@@ -77,6 +77,15 @@ Each item ran in its own worktree branch; the lead merged, rebuilt `client/dist`
 
 Notes live in `research_notes/LLM grading and tutoring quality/`. Items marked [UNVERIFIED] there must be confirmed against a primary source before they drive a decision.
 
+### Live quality pass (this round, production)
+- [x] IELTS off-topic attempt scored 0.0 on every criterion. IELTS band 0 means no attempt, so the examiner now floors attempted criteria at 1 (rubric line plus normaliser; test in `exams.test.js`). Re-marked on production: 1 on all four.
+- [x] PTE overview restated marks wrongly in 2 of 4 runs ("6.0 in Form" with Form 2 of 2; "all at or above 7.0"). The synthesis agent now receives the marks as "score of max" and may quote only those. Four re-runs: the marks are correct in all four.
+- [x] Live check of all four exams on production, with each exam's own default target (IELTS 7.0, PTE 65, TOEFL 5.0, TOEIC 150): scores IELTS 7/9, PTE 26/26 trait points, TOEFL 4/5, TOEIC 3/5. Overviews agree with the marks. Marking took 38 to 67 s. A first pass had sent 7.0 for every exam, which is a harness error, not a product defect.
+- [x] Browser audit: 375 px has no horizontal overflow and no tap target under 32 px; light and dark themes pass WCAG AA for the sampled text. Open: the smallest UI text is 11 px, and on a phone the task setup fills the first screen above the question generator.
+- [x] Streamed marking verified on production: score at 10 to 42 s, full report at 40 to 48 s; the partial screen hides Overview and disables PDF until the report is complete. A failing stream ends with an error event (test in `api.test.js`).
+- [x] Grader offset: kept at no shift (decided again with the user). Anchors stay opt-in.
+- [ ] Pixabay keys 7 to 9: still blank; the user chose to leave them for later. Keys 1 to 6 are live.
+
 ## Log
 
 - ELLIPSE downloaded (train split, 9.9 MB, CC BY 4.0 per the repository README) into `eval/data/` (git-ignored). Two identical baseline runs differed by 0.03 Spearman, so differences under about 0.05 are noise at n=58.
@@ -90,3 +99,5 @@ Notes live in `research_notes/LLM grading and tutoring quality/`. Items marked [
 - Degrader rebuilt to inject a fixed count of errors per 100 words, so one-sentence items are damaged at every level.
 - Tutor: baseline pass^2 0.73 (invented a PTE 10 to 90 score, called the TOEFL section 0 to 5). Rules tool now returns reporting rules and PTE form gates. The slm fact-checker is flaky in the loop, so the highest-risk confusions are caught by a deterministic lint first.
 - Datasets for absolute calibration: no clean option. ELLIPSE is the best fit but its licence is unverified; the HuggingFace IELTS sets may carry LLM-generated labels; Write & Improve and BEA-2019 bar commercial use. Needs a decision before anything is downloaded.
+
+- Live quality pass: the off-topic 0.0 score, the PTE overview mismatch and the topic repeat were all found by running the production site, not by the test suite. The suite passed at each step. Keep running live checks after any change to grading prompts.
