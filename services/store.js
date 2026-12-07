@@ -13,6 +13,7 @@ const MEMORY_LIMIT = 40;
 const memory = {
   kv: new Map(),
   lists: new Map(),
+  claims: new Map(),
   attempts: [],
   memories: [],
   questions: new Map(),
@@ -378,6 +379,19 @@ async function forgetLearner(learnerId) {
 // A short shared ring per theme list, so consecutive items do not repeat a topic.
 
 const THEME_RING = 14;
+// A theme claim lasts this long. It only has to outlive the moment two requests pick at once.
+const THEME_CLAIM_S = 60;
+
+// True when this caller won the theme. Two requests that pick the same theme at the same moment cannot both win.
+async function claimTheme(listKey, theme) {
+  const key = `wj:claim:${listKey}:${String(theme).slice(0, 80)}`;
+  const client = redis();
+  if (client) return safely('claimTheme', async () => (await client.set(key, '1', { nx: true, ex: THEME_CLAIM_S })) === 'OK', true);
+  const now = Date.now();
+  if ((memory.claims.get(key) || 0) > now) return false;
+  memory.claims.set(key, now + THEME_CLAIM_S * 1000);
+  return true;
+}
 
 async function recentThemes(listKey) {
   const key = `wj:th:${listKey}`;
@@ -554,6 +568,7 @@ module.exports = {
   loadImageBlob,
   cacheSearch,
   cachedSearch,
+  claimTheme,
   pushThemes,
   recentThemes,
   health,

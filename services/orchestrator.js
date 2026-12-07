@@ -449,6 +449,23 @@ function publicStimulus(stimulus) {
   };
 }
 
+// Picks a theme the recent ring does not hold, and claims it before the model call. A request that loses the claim picks again
+// from the rest, so simultaneous requests get different topics. Ten rounds covers any realistic burst. If every round clashes,
+// it keeps its last pick, still avoiding the themes it already lost.
+async function reserveTheme(mode, task) {
+  const listKey = topics.listFor(mode, task);
+  const recent = await store.recentThemes(listKey);
+  const clashed = [];
+  let chosen;
+  for (let tries = 0; tries < 10; tries += 1) {
+    chosen = topics.chooseTheme(mode, task, [...recent, ...clashed]);
+    if (await store.claimTheme(chosen.listKey, chosen.theme)) break;
+    clashed.push(chosen.theme);
+  }
+  await store.pushThemes(chosen.listKey, [chosen.theme, chosen.chartType]);
+  return chosen;
+}
+
 async function generateQuestion(payload, options = {}) {
   const config = getConfig(options);
   const client = options.client || getNimPool();
@@ -461,10 +478,9 @@ async function generateQuestion(payload, options = {}) {
 
   // Code picks the theme so repeated requests spread across topics. A learner's own topic wins.
   const typed = String(payload.topic || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  const chosen = typed ? null : topics.chooseTheme(input.mode, task, await store.recentThemes(topics.listFor(input.mode, task)));
+  const chosen = typed ? null : await reserveTheme(input.mode, task);
   const topicHint = typed || topics.themeHint(chosen);
-  // Reserve the theme before the model call, so a parallel request reads it as used. The stem check covers essay prompts only.
-  if (chosen) await store.pushThemes(chosen.listKey, [chosen.theme, chosen.chartType]);
+  // The stem check covers essay prompts only.
   const stemKey = `stems:${input.mode}:${input.track}:${input.part}`;
   const stemCheck = task.kind === 'essay';
   const recentOpenings = stemCheck ? await store.recentThemes(stemKey) : [];
@@ -626,6 +642,7 @@ async function scoreEssay(payload, options = {}) {
 }
 
 module.exports = {
+  reserveTheme,
   scoreEssay,
   assistChat,
   evaluateWriting,
