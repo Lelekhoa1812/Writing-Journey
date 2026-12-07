@@ -41,7 +41,7 @@ const Report = forwardRef(function Report({ report, onPdf, exporting, target }, 
   const criteria = arr(report.traits).length ? report.traits.map((trait) => ({ ...trait, ...(report.criteria?.[trait.key] || {}) })) : Object.entries(report.criteria || {}).map(([key, value]) => ({ key, ...value }));
   const isBand = report.mode === 'IELTS';
   const nav = [
-    ['marks', 'Marks'], ['overview', 'Overview'],
+    ['marks', 'Marks'], ...(report.partial ? [] : [['overview', 'Overview']]),
     ...(arr(report.buildResults).length ? [['items', 'Sentences']] : []),
     ...(arr(report.diagnostics).length ? [['diagnosis', 'Diagnosis']] : []),
     ...(arr(report.sentenceInsights).length ? [['clinic', 'Sentence clinic']] : []),
@@ -57,11 +57,12 @@ const Report = forwardRef(function Report({ report, onPdf, exporting, target }, 
         <div className="score-row">
           <p className="score" id="score-label" aria-label={`Score ${scoreLabel(report)} out of ${scale.max}`}>{scoreLabel(report)}<small>/ {scale.max}</small></p>
           <div className="statusbar" style={{ padding: 0, marginLeft: 'auto' }}>
-            <button type="button" className="btn quiet small" onClick={onPdf} disabled={exporting}><Download />{exporting ? 'Preparing' : 'PDF'}</button>
+            <button type="button" className="btn quiet small" onClick={onPdf} disabled={exporting || report.partial}><Download />{exporting ? 'Preparing' : 'PDF'}</button>
           </div>
         </div>
         <Ruler score={report.score} max={scale.max} target={isBand ? target : undefined} label="Overall" />
         <p className="notice" id="score-notice">{report.scoreNotice}</p>
+        {report.partial ? <p className="notice" id="partial-notice" role="status">Coaching is still being written. Your score and marks are final.</p> : null}
       </header>
 
       <nav className="sheet-nav data" aria-label="Sheet sections">
@@ -82,12 +83,12 @@ const Report = forwardRef(function Report({ report, onPdf, exporting, target }, 
         </div>
       </Section>
 
-      <Section id="overview" title="Overview" aside={<Listen text={report.overview} label="Listen" />}>
+      {report.partial ? null : <Section id="overview" title="Overview" aside={<Listen text={report.overview} label="Listen" />}>
         <p className="prose" id="overview-output">{report.overview}</p>
         {arr(report.targetBandGap).length ? <ul className="chips" id="target-gap-output">{report.targetBandGap.map((gap, index) => <li key={index} className="chip">{gap}</li>)}</ul> : null}
         {arr(report.topPriorities).length ? <ol className="priority" id="priority-output">{report.topPriorities.map((item, index) => <li key={index}>{item}</li>)}</ol> : null}
         {report.encouragement ? <p className="soft">{report.encouragement}</p> : null}
-      </Section>
+      </Section>}
 
       {arr(report.buildResults).length ? <BuildSummary report={report} /> : null}
 

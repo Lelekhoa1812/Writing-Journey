@@ -50,6 +50,13 @@ test('a first visit sets an httpOnly learner cookie and a returning one keeps it
   assert.equal(second.headers.get('set-cookie'), null);
 });
 
+test('streamed evaluation still returns a plain JSON 400 when the answer is missing', async () => {
+  const response = await post('/evaluate?stream=1', {});
+  assert.equal(response.status, 400);
+  assert.match(response.headers.get('content-type'), /application\/json/);
+  assert.match((await response.json()).error, /Answer is required/);
+});
+
 test('missing fields return 400 and oversize fields return 413', async () => {
   assert.equal((await post('/evaluate', {})).status, 400);
   assert.equal((await post('/generate-question', {})).status, 400);

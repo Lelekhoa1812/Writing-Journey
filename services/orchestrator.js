@@ -337,8 +337,37 @@ async function evaluateWriting(payload, options = {}) {
   const withAnalysis = { ...preContext, analysis, visualFacts };
 
   const traitFacts = { ...measured, part: input.part, track: input.track, answer: input.answer };
+  // The score is sent as soon as the examiner is done, so a streaming caller can show it before the coaching
+  // agents finish. The preview is built from the same functions as the final report, and a failure here never
+  // stops the marking.
+  const emitScore = (examinerRun) => {
+    if (typeof options.onScore !== 'function') return;
+    try {
+      const flat = flattenCriteria(examinerRun.data, input.mode, input.part, input.track);
+      const { score, scale } = calculateTaskScore(input.mode, input.part, input.track, flat);
+      options.onScore({
+        partial: true,
+        mode: input.mode,
+        track: input.track,
+        part: input.part,
+        scoreNotice: scoreNotice(input, task, flat, measured),
+        targetScore: input.targetScore,
+        traits: getTraits(input.mode, input.part, input.track),
+        scoreScale: scale,
+        taskLabel: task.label,
+        score,
+        ...flat,
+        criteria: examinerRun.data.criteria,
+        wordCount: measured.wordCount,
+      });
+    } catch (error) {
+      // The preview is optional; the final report still arrives.
+    }
+  };
+  const examinerRun = runAgent(prompts.examiner(withAnalysis), config.model, (value) => normalizeExaminer(value, input.mode, traitFacts), () => fallbackExaminer(input), [], scoreLimits)
+    .then((result) => { emitScore(result); return result; });
   const [examinerResult, diagnosisResult, correctionResult, modelAnswerResult] = await Promise.all([
-    runAgent(prompts.examiner(withAnalysis), config.model, (value) => normalizeExaminer(value, input.mode, traitFacts), () => fallbackExaminer(input), [], scoreLimits),
+    examinerRun,
     runAgent(prompts.diagnosis(withAnalysis), config.model, normalizeDiagnosis, fallbackDiagnosis, [], scoreLimits),
     runAgent(prompts.correction(withAnalysis), config.model, normalizeCorrection, fallbackCorrection, [], proseLimits),
     runAgent(prompts.modelAnswer(withAnalysis), config.model, normalizeModelAnswer, fallbackModelAnswer, [], proseLimits),

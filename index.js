@@ -127,6 +127,23 @@ const clientDist = path.join(__dirname, 'client', 'dist');
 app.use(express.static(clientDist));
 app.get('/', (req, res) => res.status(503).type('text').send('The client is not built. Run npm run build.'));
 
+// Streams one JSON object per line: a 'score' event as soon as the examiner is done (partial: true), then a
+// 'report' event with the full report, or an 'error' event. Only used when the client asks with ?stream=1.
+async function streamEvaluation(res, payload) {
+  res.set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+  res.flushHeaders();
+  const send = (type, data) => { if (!res.writableEnded) res.write(`${JSON.stringify({ type, data })}\n`); };
+  try {
+    const report = await evaluateWriting(payload, { onScore: (partial) => send('score', partial) });
+    send('report', report);
+  } catch (err) {
+    const status = Number(err?.status);
+    const message = status >= 400 && status < 500 ? err.message : 'Failed to evaluate answer after retrying the agent workflow.';
+    send('error', { error: message, status: status >= 400 && status < 500 ? status : 500 });
+  }
+  return res.end();
+}
+
 app.post('/evaluate', deadline(270000), identify, limited('evaluate'), async (req, res) => {
   try {
     const body = req.body || {};
@@ -137,6 +154,7 @@ app.post('/evaluate', deadline(270000), identify, limited('evaluate'), async (re
     if (tooLong(body, 'answer', LIMITS.answer) || tooLong(body, 'question', LIMITS.question) || tooLong(body, 'notes', LIMITS.notes) || tooLong(body, 'image', LIMITS.image)) {
       return res.status(413).json({ error: 'That submission is too long.' });
     }
+    if (req.query.stream === '1') return await streamEvaluation(res, { ...body, learnerId: req.learnerId });
     const report = await evaluateWriting({ ...body, learnerId: req.learnerId });
     return res.json(report);
   } catch (err) {

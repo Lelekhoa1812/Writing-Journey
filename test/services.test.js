@@ -105,6 +105,26 @@ test('evaluateWriting assembles a multi-agent IELTS report', async () => {
   assert.match(report.scoreNotice, /not an official IELTS result/);
 });
 
+test('evaluateWriting emits the score as a partial report before the coaching is finished', async () => {
+  const criteria = {
+    TR: { score: 6, reason: 'Ideas need depth', evidence: ['thin example'], nextStep: 'develop examples' },
+    CC: { score: 7, reason: 'Mostly logical', evidence: ['clear paragraphs'], nextStep: 'sharpen links' },
+    LR: { score: 6, reason: 'Some awkward collocations', evidence: ['make a damage'], nextStep: 'learn collocations' },
+    GR: { score: 6, reason: 'Sentence control varies', evidence: ['agreement errors'], nextStep: 'proofread clauses' },
+  };
+  const partials = [];
+  const report = await evaluateWriting(
+    { mode: 'IELTS', track: 'academic', targetScore: '7.0', part: '2', question: 'Discuss both views.', answer: `${'Technology helps students learn. '.repeat(60)}` },
+    { client: {}, callModel: scripted(IELTS_SCRIPT(criteria)), model: 'main', slm: 'small', onScore: (partial) => partials.push(partial) },
+  );
+  assert.equal(partials.length, 1);
+  assert.equal(partials[0].partial, true);
+  assert.equal(partials[0].score, 6.5);
+  assert.equal(partials[0].overview, undefined);
+  assert.equal(report.partial, undefined);
+  assert.equal(report.score, 6.5);
+});
+
 test('evaluateWriting removes a false IELTS length penalty', async () => {
   const criteria = {
     TR: { score: 6, reason: 'The essay is under the required 250-word minimum (249 words). Ideas still need a clearer example.', evidence: ['one'], nextStep: 'extend' },

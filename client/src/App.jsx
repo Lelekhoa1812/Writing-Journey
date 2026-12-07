@@ -5,7 +5,7 @@ import ChatDock from './components/ChatDock';
 import Listen from './components/Listen';
 import Report from './components/Report';
 import Stimulus from './components/Stimulus';
-import { evaluate, forgetMe, generateQuestion, getCatalog } from './lib/api';
+import { evaluateStreamed, forgetMe, generateQuestion, getCatalog } from './lib/api';
 import { clock, limitText, safeGet, safeSet, sentenceCount, taskOf, trackOf, wordCount } from './lib/exam';
 import { exportPdf } from './lib/pdf';
 
@@ -182,8 +182,9 @@ export default function App() {
       const body = { mode: activeMode, track: trackId, part: partId, targetScore: target, questionId: custom ? undefined : generated?.id, question: questionText, notes: draft.notes || '' };
       if (isBuild) body.answers = tilesToAnswers(buildItems, tileRows);
       else { body.answer = answer; if (custom && draft.image) body.image = draft.image; }
-      patch({ report: await evaluate(body) });
+      patch({ report: await evaluateStreamed(body, { onScore: (partial) => patch({ report: partial }) }) });
     } catch (err) {
+      patch({ report: undefined });
       setError(err.status === 410 ? 'This practice set expired. Generate a new set.' : err.message);
     } finally {
       setBusyFor(key, null);
@@ -191,7 +192,7 @@ export default function App() {
   }
 
   async function onPdf() {
-    if (!report) return;
+    if (!report || report.partial) return;
     setExporting(true);
     try {
       const minutes = Number(task.timeMinutes) || 0;
@@ -387,7 +388,7 @@ export default function App() {
 
           {showSheet ? (
             <div className="sheet-wrap" ref={sheetWrapRef}>
-              {marking ? (
+              {marking && !report ? (
                 <div className="progress" role="status" aria-live="polite">
                   <h2 style={{ fontWeight: 300, fontSize: '1.5rem', letterSpacing: '-0.02em' }}>{isBuild ? 'Checking your sentences' : 'Marking my answer'}</h2>
                   <div className="scan" />
@@ -402,7 +403,7 @@ export default function App() {
         </main>
       </div>
 
-      <ChatDock context={chatContext} report={report} />
+      <ChatDock context={chatContext} report={report?.partial ? undefined : report} />
     </>
   );
 }
