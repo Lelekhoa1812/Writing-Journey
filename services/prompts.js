@@ -169,12 +169,18 @@ function learningPlan(input) {
   };
 }
 
+// The marks as the examiner set them, in the form the overview must copy: "Form 2 of 2". Built from the same object the report shows.
+function marksLine(examiner) {
+  const rows = Object.entries(examiner?.criteria || {}).map(([key, value]) => `${value.label || key} ${value.score} of ${value.max}`);
+  return rows.length ? rows.join('; ') : 'no marks recorded';
+}
+
 function synthesis(input) {
   const copy = modeCopy(input);
   return {
     name: 'Synthesis Agent',
-    system: `${copy.synthesis} The examiner scores are final. Do not calculate a new score. ${jsonRule}`,
-    user: `${commonContext(input)}\n\nSpecialist reports:\n${JSON.stringify({
+    system: `${copy.synthesis} The examiner scores are final. Do not calculate a new score. Quote a mark only exactly as it appears in the marks list ("Form 2 of 2"). Never call a mark a band, a threshold or a maximum unless it equals its "of" value, and do not state the overall score. ${jsonRule}`,
+    user: `${commonContext(input)}\n\nMarks (copy exactly if you quote any): ${marksLine(input.examiner)}\n\nSpecialist reports:\n${JSON.stringify({
       examiner: input.examiner,
       diagnosis: input.diagnosis,
       correction: input.correction,

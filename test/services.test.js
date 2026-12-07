@@ -6,7 +6,7 @@ const { calculateOverallScore, roundToHalf } = require('../services/score');
 const { normalizeEndpoint, runJsonAgent } = require('../services/azureClient');
 const { normalizeExaminer } = require('../services/validators');
 const { evaluateWriting, generateQuestion } = require('../services/orchestrator');
-const { chatAssistant } = require('../services/prompts');
+const { chatAssistant, synthesis } = require('../services/prompts');
 const store = require('../services/store');
 
 test.beforeEach(() => store.resetStore());
@@ -103,6 +103,13 @@ test('evaluateWriting assembles a multi-agent IELTS report', async () => {
   assert.equal(report.sentenceInsights[0].issueType, 'collocation');
   assert.equal(report.agentTraceSummary.length, 7);
   assert.match(report.scoreNotice, /not an official IELTS result/);
+});
+
+test('the synthesis prompt carries the examiner marks exactly, so the overview cannot restate them wrongly', () => {
+  const examiner = { criteria: { Content: { score: 6, max: 6, label: 'Content' }, Form: { score: 2, max: 2, label: 'Form' }, Vocabulary: { score: 2, max: 2, label: 'Vocabulary' } } };
+  const prompt = synthesis({ mode: 'PTE', part: '2', track: 'academic', examiner, diagnosis: {}, correction: {} });
+  assert.match(prompt.user, /Marks \(copy exactly if you quote any\): Content 6 of 6; Form 2 of 2; Vocabulary 2 of 2/);
+  assert.match(prompt.system, /Never call a mark a band, a threshold or a maximum/);
 });
 
 test('evaluateWriting emits the score as a partial report before the coaching is finished', async () => {
